@@ -27,7 +27,7 @@ Dann <http://localhost:8080> öffnen. Für VR muss die Seite über **HTTPS** ode
 |---|---|
 | Desktop | W/↑ Gas, S/↓ Bremse, A/D Lenken, C Kamera, R zurück auf die Straße, P Pause, M Ton |
 | Gamepad | RT Gas, LT Bremse, linker Stick lenken |
-| VR-Lenker | Beide Griff-Tasten halten. Die Hände sind dann der Lenker: drehen/kippen zum Lenken. Rechte Hand nach hinten drehen = Gas (oder rechter Trigger), linker Trigger = Bremse |
+| VR-Lenker | Beide Griff-Tasten halten. Die Hände sind dann der Lenker, mit Countersteering wie beim echten Motorrad: rechten Griff nach vorne drücken → Schräglage rechts → Rechtskurve. Rechte Hand nach hinten drehen = Gas (oder rechter Trigger), linker Trigger = Bremse |
 | VR-Stick | Linker Stick lenken, rechter Trigger Gas, linker Trigger Bremse |
 | VR-Tasten | A/X Ansicht zentrieren, B zurück/Neustart, Y Pause |
 
@@ -35,7 +35,7 @@ Dann <http://localhost:8080> öffnen. Für VR muss die Seite über **HTTPS** ode
 - three.js (über CDN-Importmap), WebXR, kein Build.
 - **Straßen:** Overpass-API (`motorway`, `trunk` und deren `_link`s), Antworten im Browser-Cache. Die Ways werden geglättet, abgetastet und in der Höhe ans Gelände angepasst. Brücken und Tunnel sind linear interpoliert. Brücken über anderen Autobahnen werden angehoben.
 - **Gelände:** Terrarium-Höhenkacheln (AWS Open Data). Low-Poly-Kacheln, entlang der Straßen eingeschnitten bzw. aufgeschüttet. Dazu prozedurale Felder, Wälder und Windräder.
-- **Physik:** Arcade-Modell mit Schräglage (Kurvenradius aus Neigung und Tempo), Leitplanken mit Lücken an Auffahrten, Offroad-Bremse.
+- **Physik:** Einspurmodell (`src/dynamics.js`): Schräglage als inverses Pendel, Querbeschleunigung aus Lenkwinkel und Tempo, Selbstlenkung des Vorderrads (richtet sich auf), Countersteering, max. ~54° Schräglage, Leitplanken mit Lücken an Auffahrten, Offroad-Bremse.
 - **Komfort:** horizontstabile Kamera, optionale Tunnel-Vignette bei Drehungen, Recenter.
 
 Kartendaten © OpenStreetMap-Mitwirkende (ODbL).

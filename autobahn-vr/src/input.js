@@ -142,16 +142,16 @@ export class Input {
         const dy = yaw - this.barRef.yaw, dr = roll - this.barRef.roll;
         this.barAngle = dy;
         const sens = this.sensitivity;
-        // Hauptsaechlich Drehen (±40° = voll), Kippen nur halb gewichtet
-        let raw = (dy / 0.7 + 0.5 * (dr / 0.7)) * sens;
-        raw = DZ(clamp(raw, -1, 1), 0.07);
-        raw = Math.sign(raw) * Math.abs(raw) ** 1.7; // feinfuehlig um die Mitte
-        this.steerSmooth = damp(this.steerSmooth, raw, 9, dt);
+        // Lenkimpuls (Countersteering): Drehen des Lenkers (±30° = voll), Kippen/Druecken schwaecher
+        let raw = (dy / 0.5 + 0.3 * (dr / 0.6)) * sens;
+        raw = DZ(clamp(raw, -1, 1), 0.04);
+        raw = Math.sign(raw) * Math.abs(raw) ** 1.5; // feinfuehlig um die Mitte
+        this.steerSmooth = damp(this.steerSmooth, raw, 14, dt);
         steer = this.steerSmooth;
         // Sehr langsames Nachfuehren der Mitte, wenn kaum gelenkt wird (gegen Drift)
-        if (Math.abs(raw) < 0.05) {
-          this.barRef.yaw += (yaw - this.barRef.yaw) * Math.min(1, dt * 0.15);
-          this.barRef.roll += (roll - this.barRef.roll) * Math.min(1, dt * 0.15);
+        if (Math.abs(raw) < 0.02) {
+          this.barRef.yaw += (yaw - this.barRef.yaw) * Math.min(1, dt * 0.05);
+          this.barRef.roll += (roll - this.barRef.roll) * Math.min(1, dt * 0.05);
         }
         // Gasgriff: Drehung der rechten Hand um die Lenkerachse
         const qr = this.twistRef.clone().invert().multiply(R.quaternion);

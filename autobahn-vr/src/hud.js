@@ -95,6 +95,12 @@ void main(){ float r = length(vUv - 0.5) * 2.0; float inner = mix(1.3, 0.45, uS)
     ctx.font = '30px system-ui, sans-serif'; ctx.fillStyle = '#d8e4f0';
     ctx.textAlign = 'left';
     if (s.road) ctx.fillText(s.road, 34, 222);
+    if (s.lean != null) {
+      const ld = Math.round(Math.abs(s.lean) * 57.3);
+      ctx.font = 'bold 30px system-ui, sans-serif';
+      ctx.fillStyle = ld > 48 ? '#ff6060' : ld > 35 ? '#ffcc33' : '#9fe0ff';
+      ctx.fillText((s.lean < -0.01 ? '◀ ' : s.lean > 0.01 ? '▶ ' : '') + ld + '°', 34, 100);
+    }
     ctx.textAlign = 'right';
     if (s.raceTime != null) {
       ctx.fillStyle = '#ffffff'; ctx.font = 'bold 34px system-ui, sans-serif';
@@ -107,7 +113,7 @@ void main(){ float r = length(vUv - 0.5) * 2.0; float inner = mix(1.3, 0.45, uS)
 
     if (this.el) {
       this.el.innerHTML = `<div class="spd">${Math.round(s.kmh)}<small> km/h</small></div>` +
-        `<div class="sub">Gang ${s.gear}${s.road ? ' · ' + s.road : ''}${s.offroad ? ' · Gelände' : ''}</div>` +
+        `<div class="sub">Schräglage ${Math.round(Math.abs(s.lean || 0) * 57.3)}° · Gang ${s.gear}${s.road ? ' · ' + s.road : ''}${s.offroad ? ' · Gelände' : ''}</div>` +
         (s.raceTime != null ? `<div class="race">${formatTime(s.raceTime)} <small>${s.cp || ''}</small></div>` : '');
     }
   }

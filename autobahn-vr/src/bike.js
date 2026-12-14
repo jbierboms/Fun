@@ -1,6 +1,7 @@
 // Motorrad: Modell + Arcade-Fahrphysik.
 import * as THREE from 'three';
 import { clamp, damp, lerp, wrapAngle, segProject } from './util.js';
+import { stepLean, riderControl, MAX_LEAN, WB } from './dynamics.js';
 
 const G = 9.81;
 export const VMAX = 83; // m/s ~ 300 km/h
@@ -244,6 +245,8 @@ export class Bike {
     this.events = [];
     this.shake = 0;
     this.frozen = false;
+    this.ls = { lean: 0, rate: 0, delta: 0, yawRate: 0 };
+    this.steerAngle = 0;
   }
 
   get forward() { return new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)); }
@@ -253,6 +256,7 @@ export class Bike {
     this.pos.set(x, y, z);
     this.yaw = yaw;
     this.speed = 0; this.lean = 0; this.vy = 0; this.air = false;
+    this.ls = { lean: 0, rate: 0, delta: 0, yawRate: 0 };
     this.surf = this.world.network.surface(x, z, y + 0.5);
   }
 
@@ -283,14 +287,12 @@ export class Bike {
     v = Math.max(0, v + a * dt);
     this.speed = v;
 
-    // Lenken / Schräglage
-    const maxLean = 0.85 * clamp(v / 12, 0.15, 1);
-    let steer = inp.steer;
-    let targetLean = steer * maxLean;
-    let yawRate;
-    const slow = clamp(v / 7, 0, 1);
+    // Lenken / Schräglage – Einspurmodell mit Countersteering (siehe dynamics.js)
+    const maxLean = MAX_LEAN * clamp(v / 12, 0.2, 1);
+    const steer = inp.steer;
+    let targetLean = steer * maxLean * 0.9;
 
-    // Lenkhilfe: haelt die Spur in langen Kurven
+    // Lenkhilfe: haelt die Spur in langen Kurven (nur Tastatur/Stick)
     if (inp.assist && this.surf && !this.air && Math.abs(steer) < 0.12 && v > 5) {
       const r = this.surf.road, i = this.surf.i;
       const ry = Math.atan2(-r.tx[i], -r.tz[i]);
@@ -307,13 +309,34 @@ export class Bike {
         targetLean = clamp(Math.atan((wantRight * v) / G), -maxLean, maxLean);
       }
     }
-    this.lean = damp(this.lean, targetLean, this.air ? 1 : inp.handlebar ? 3.2 : 5.5, dt);
-    yawRate = lerp(steer * v / 2.2, (G * Math.tan(this.lean)) / Math.max(v, 1), slow);
-    if (this.air) yawRate *= 0.2;
+
+    // VR-Lenker: Eingabe = Lenkimpuls (Lenker rechts -> Bike kippt links -> Linkskurve).
+    // Tastatur/Stick: ein "virtueller Fahrer" erzeugt den passenden Gegenlenk-Impuls.
+    const u = inp.handlebar ? steer : riderControl(this.ls, targetLean);
+    let yawPhys = 0;
+    if (!this.air) {
+      const hit = stepLean(this.ls, v, u, dt);
+      yawPhys = this.ls.yawRate;
+      if (hit && v > 8) {
+        this._scrapeT = (this._scrapeT || 0) - dt;
+        if (this._scrapeT <= 0) { this.events.push('scrape'); this._scrapeT = 0.25; }
+      }
+    } else {
+      this.ls.rate *= 0.98;
+    }
+    // Schritttempo: direkt lenken (kein Gegenlenken), Bike bleibt aufrecht
+    const s = clamp((v - 2) / 6, 0, 1);
+    const yawLow = (v * Math.tan(steer * 0.55)) / WB;
+    if (s < 1) { this.ls.lean *= 1 - (1 - s) * Math.min(1, dt * 6); }
+    this.lean = this.ls.lean;
+    this.steerAngle = lerp(steer * 0.55, this.ls.delta || 0, s);
+    let yawRate = lerp(yawLow, yawPhys, s);
+    if (this.air) yawRate = 0;
     // yawRate > 0 = Rechtskurve = Gier nimmt ab
     this.yaw = wrapAngle(this.yaw - yawRate * dt);
     this.yawRate = yawRate;
-    this.steerVis = damp(this.steerVis, v < 6 ? steer * 0.5 : steer * 0.08 - this.lean * 0.05, 8, dt);
+    // sichtbarer Lenkeinschlag (bei Tempo leicht uebertrieben, damit man ihn sieht)
+    this.steerVis = damp(this.steerVis, clamp(this.steerAngle * lerp(1, 6, s), -0.6, 0.6), 12, dt);
 
     // Bewegen
     const fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw);
@@ -341,7 +364,7 @@ export class Bike {
           const hit = Math.abs(Math.sin(wrapAngle(ry - this.yaw)));
           this.yaw = wrapAngle(lerp(this.yaw, this.yaw + wrapAngle(ry - this.yaw), 0.8));
           this.speed *= 1 - clamp(hit * 1.5, 0.03, 0.5);
-          this.lean *= 0.5;
+          this.ls.lean *= 0.5; this.ls.rate = 0; this.lean = this.ls.lean;
           this.events.push(hit > 0.15 ? 'bump' : 'scrape');
           g = this._ground(nx, nz, py + 0.3);
         }

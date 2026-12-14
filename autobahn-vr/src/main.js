@@ -443,7 +443,7 @@ async function start() {
     hud.update(dt, {
       kmh: bike.kmh, gear: bike.speed < 0.5 && inp.throttle < 0.05 ? 'N' : String(audio.gear), rpm: audio.rpm,
       road: road ? (road.displayRef + (road.kind === 'link' && road.tags.destination ? ' → ' + road.tags.destination.split(';')[0] : '')).trim() : '',
-      offroad: bike.offroad, yawRate: bike.yawRate, accel, xr, vignette: settings.vignette,
+      offroad: bike.offroad, lean: bike.lean, yawRate: bike.yawRate, accel, xr, vignette: settings.vignette,
       ...(race ? race.status() : { raceTime: null }),
     });
     renderer.render(scene, camera);
