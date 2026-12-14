@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Autobahn VR</title>
+<style>
+  :root { --bg: #120f1f; --card: rgba(24, 20, 42, 0.92); --acc: #ff8f5a; --acc2: #34e1ff; --tx: #f1ecff; --mut: #a49dbd; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--tx); font: 15px/1.4 system-ui, -apple-system, Segoe UI, sans-serif; overflow: hidden; }
+  #app canvas { display: block; }
+  body:not(.playing) { background: radial-gradient(ellipse at 50% 120%, #ff8f5a 0%, #8a3d6b 30%, #231c4a 60%, #0d0b18 100%); }
+  #menu { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 16px; overflow: auto; }
+  .card { width: min(720px, 100%); background: var(--card); border: 1px solid rgba(255,255,255,0.08); border-radius: 18px; padding: 26px 28px; box-shadow: 0 30px 80px rgba(0,0,0,0.5); }
+  h1 { margin: 0 0 2px; font-size: 34px; letter-spacing: 0.5px; }
+  h1 span { color: var(--acc); }
+  .sub { color: var(--mut); margin-bottom: 18px; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 14px; }
+  .tab { flex: 1; padding: 10px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.12); background: transparent; color: var(--tx); font-weight: 600; cursor: pointer; font-size: 15px; }
+  .tab.on { background: var(--acc); color: #1a0f0a; border-color: var(--acc); }
+  label.row { display: flex; align-items: center; gap: 10px; margin: 8px 0; }
+  select, input[type=text] { background: #1d1934; color: var(--tx); border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; padding: 8px 10px; font-size: 15px; }
+  select { width: 100%; }
+  form#search { display: flex; gap: 8px; margin-top: 8px; }
+  form#search input { flex: 1; }
+  button { cursor: pointer; }
+  .btn { background: #2d2750; color: var(--tx); border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; padding: 8px 12px; font-size: 14px; }
+  #results button { display: block; width: 100%; text-align: left; margin-top: 4px; background: #1d1934; color: var(--tx); border: 1px solid rgba(255,255,255,0.1); border-radius: 6px; padding: 6px 8px; }
+  #tracks { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .track { display: block; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.12); cursor: pointer; }
+  .track input { display: none; }
+  .track b { display: block; }
+  .track span { display: block; color: var(--mut); font-size: 13px; }
+  .track em { display: block; color: var(--acc2); font-size: 12px; font-style: normal; margin-top: 3px; }
+  .track.sel { border-color: var(--acc); background: rgba(255,143,90,0.12); }
+  fieldset { border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; margin: 16px 0 0; padding: 8px 14px 10px; }
+  legend { color: var(--mut); padding: 0 6px; }
+  .opts { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 18px; }
+  .opts select { width: auto; }
+  #start { margin-top: 18px; width: 100%; padding: 14px; font-size: 18px; font-weight: 700; border: 0; border-radius: 12px; background: linear-gradient(90deg, #ff8f5a, #ff5f8a); color: #1a0f0a; }
+  #start:disabled { opacity: 0.6; }
+  #status { min-height: 1.4em; margin-top: 10px; color: var(--mut); text-align: center; }
+  #status.err { color: #ff7a7a; }
+  .foot { margin-top: 14px; font-size: 12px; color: var(--mut); text-align: center; }
+  .foot a { color: var(--mut); }
+  #ingame { position: fixed; inset: 0; pointer-events: none; }
+  #ingame > * { pointer-events: auto; }
+  #hud { position: absolute; left: 18px; bottom: 16px; text-shadow: 0 2px 8px rgba(0,0,0,0.6); pointer-events: none !important; }
+  #hud .spd { font-size: 46px; font-weight: 800; }
+  #hud .spd small { font-size: 16px; font-weight: 500; }
+  #hud .race { font-size: 26px; font-weight: 700; }
+  #msg { position: absolute; top: 14%; left: 0; right: 0; text-align: center; font-size: 38px; text-shadow: 0 3px 12px rgba(0,0,0,0.7); opacity: 0; transition: opacity 0.3s; pointer-events: none !important; }
+  #msg span { font-size: 20px; color: #ffd9b0; }
+  .topbar { position: absolute; top: 12px; right: 12px; display: flex; gap: 8px; }
+  #vr { background: linear-gradient(90deg, #34e1ff, #7a8cff); color: #071018; border: 0; border-radius: 10px; padding: 10px 16px; font-weight: 700; font-size: 15px; }
+  #help { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,0.55); }
+  #help .card { width: min(620px, 94%); }
+  #help table { width: 100%; border-collapse: collapse; }
+  #help td { padding: 4px 6px; border-bottom: 1px solid rgba(255,255,255,0.06); vertical-align: top; }
+  #help td:first-child { color: var(--acc2); white-space: nowrap; }
+  .attr { position: absolute; right: 8px; bottom: 6px; font-size: 11px; color: rgba(255,255,255,0.7); text-shadow: 0 1px 3px #000; pointer-events: none !important; }
+  @media (max-width: 600px) { #tracks, .opts { grid-template-columns: 1fr; } }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="app"></div>
+
+<div id="menu">
+  <div class="card">
+    <h1>Autobahn <span>VR</span></h1>
+    <div class="sub">Mit dem Motorrad über echte Autobahnen – Kartendaten aus OpenStreetMap.</div>
+    <div class="tabs">
+      <button class="tab" data-mode="free">Freie Fahrt</button>
+      <button class="tab" data-mode="race">Zeitrennen</button>
+    </div>
+    <div id="panel-free">
+      <label class="row" style="display:block">Startort<br><select id="place"></select></label>
+      <form id="search">
+        <input type="text" id="q" placeholder="Ort suchen oder „Breite, Länge“ eingeben">
+        <button class="btn" type="submit">Suchen</button>
+        <button class="btn" type="button" id="geo" title="Mein Standort">📍</button>
+      </form>
+      <div id="results"></div>
+    </div>
+    <div id="panel-race" hidden>
+      <div id="tracks"></div>
+    </div>
+    <fieldset>
+      <legend>Optionen</legend>
+      <div class="opts">
+        <label class="row">Tageszeit <select id="palette"></select></label>
+        <label class="row">Vignette <select id="vignette"><option value="0">aus</option><option value="0.35">schwach</option><option value="0.6">mittel</option><option value="1">stark</option></select></label>
+        <label class="row"><input type="checkbox" id="traffic"> Verkehr</label>
+        <label class="row"><input type="checkbox" id="assist"> Lenkhilfe (Tastatur/Stick)</label>
+        <label class="row"><input type="checkbox" id="tilt"> Kamera neigt sich in VR mit</label>
+      </div>
+    </fieldset>
+    <button id="start">Losfahren</button>
+    <div id="status"></div>
+    <div class="foot">Kartendaten © <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap-Mitwirkende</a> (ODbL) · Höhen: Terrain Tiles (Mapzen / AWS Open Data) · Desktop: W A S D · VR: Steam Frame / SteamVR (WebXR)</div>
+  </div>
+</div>
+
+<div id="ingame" hidden>
+  <div id="hud"></div>
+  <div id="msg"></div>
+  <div class="topbar">
+    <button class="btn" id="btn-help">Steuerung</button>
+    <button class="btn" id="btn-menu">Menü</button>
+    <button id="vr" hidden>In VR fahren</button>
+  </div>
+  <div id="help" hidden>
+    <div class="card">
+      <h2 style="margin-top:0">Steuerung</h2>
+      <table>
+        <tr><td>W / ↑</td><td>Gas</td></tr>
+        <tr><td>S / ↓ / Leertaste</td><td>Bremse</td></tr>
+        <tr><td>A D / ← →</td><td>Lenken (Schräglage)</td></tr>
+        <tr><td>C</td><td>Kamera: Cockpit / Verfolger</td></tr>
+        <tr><td>Maus ziehen</td><td>Umschauen (Doppelklick = zurück)</td></tr>
+        <tr><td>R</td><td>Zurück auf die Straße / Checkpoint / Neustart nach Ziel</td></tr>
+        <tr><td>P · M · Esc</td><td>Pause · Ton aus · Menü</td></tr>
+        <tr><td>Gamepad</td><td>RT Gas · LT Bremse · linker Stick lenken · Y Kamera · X zurück</td></tr>
+        <tr><td>VR – Lenker</td><td>Beide Griff-Tasten halten = Lenker greifen. Lenker drehen/kippen zum Lenken, rechte Hand nach hinten drehen = Gas (oder rechter Trigger), linker Trigger = Bremse</td></tr>
+        <tr><td>VR – Stick</td><td>Linker Stick lenken · rechter Trigger Gas · linker Trigger Bremse</td></tr>
+        <tr><td>VR – Tasten</td><td>A/X = Ansicht zentrieren · B = zurück / Neustart · Y = Pause</td></tr>
+      </table>
+    </div>
+  </div>
+  <div class="attr">© OpenStreetMap-Mitwirkende</div>
+</div>
+
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
