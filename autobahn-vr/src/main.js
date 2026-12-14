@@ -21,7 +21,7 @@ const params = new URLSearchParams(location.search);
 
 // ---------- Einstellungen ----------
 const SETTINGS_KEY = 'avr-settings';
-const defaults = { mode: 'free', place: 'fra', track: 'avus', palette: 'abend', traffic: true, assist: true, vignette: 0.6, tilt: false, sens: 1, livery: 'rot', custom: null };
+const defaults = { mode: 'free', place: 'fra', track: 'avus', palette: 'abend', traffic: true, vignette: 0.6, tilt: false, sens: 1, livery: 'rot', custom: null };
 let settings = { ...defaults };
 try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}')); } catch { /* egal */ }
 const save = () => localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
@@ -65,7 +65,6 @@ function setupMenu() {
   for (const [k, l] of Object.entries(LIVERIES)) liv.add(new Option(l.label, k));
   liv.value = settings.livery;
   $('traffic').checked = settings.traffic;
-  $('assist').checked = settings.assist;
   $('tilt').checked = settings.tilt;
   $('vignette').value = String(settings.vignette);
   $('sens').value = String(settings.sens);
@@ -111,7 +110,6 @@ function setupMenu() {
     settings.palette = pal.value;
     settings.livery = $('livery').value;
     settings.traffic = $('traffic').checked;
-    settings.assist = $('assist').checked;
     settings.tilt = $('tilt').checked;
     settings.vignette = parseFloat($('vignette').value);
     settings.sens = parseFloat($('sens').value);
@@ -353,7 +351,6 @@ async function start() {
     const dt = Math.min(clock.getDelta(), 0.05);
     const xr = renderer.xr.isPresenting;
     const inp = input.update(dt);
-    inp.assist = settings.assist && !inp.handlebar;
     const ev = inp.ev;
 
     if (ev.menu) location.reload();

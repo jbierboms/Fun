@@ -292,24 +292,6 @@ export class Bike {
     const steer = inp.steer;
     let targetLean = steer * maxLean * 0.9;
 
-    // Lenkhilfe: haelt die Spur in langen Kurven (nur Tastatur/Stick)
-    if (inp.assist && this.surf && !this.air && Math.abs(steer) < 0.12 && v > 5) {
-      const r = this.surf.road, i = this.surf.i;
-      const ry = Math.atan2(-r.tx[i], -r.tz[i]);
-      let diff = wrapAngle(ry - this.yaw);
-      let dir = 1;
-      if (Math.abs(diff) > Math.PI / 2) { dir = -1; diff = wrapAngle(diff + Math.PI); }
-      if (Math.abs(diff) < 0.45 && (dir > 0 || !r.oneway)) {
-        // Kruemmung der Strasse (positiv = Linkskurve in Indexrichtung)
-        const j = Math.min(r.n - 1, i + 3), k = Math.max(0, i - 3);
-        const ang = wrapAngle(Math.atan2(-r.tx[j], -r.tz[j]) - Math.atan2(-r.tx[k], -r.tz[k]));
-        const ds = r.s[j] - r.s[k] || 1;
-        const curv = ang / ds;
-        const wantRight = -curv * v * dir - diff * 0.8;
-        targetLean = clamp(Math.atan((wantRight * v) / G), -maxLean, maxLean);
-      }
-    }
-
     // VR-Lenker: Eingabe = Lenkimpuls (Lenker rechts -> Bike kippt links -> Linkskurve).
     // Tastatur/Stick: ein "virtueller Fahrer" erzeugt den passenden Gegenlenk-Impuls.
     const u = inp.handlebar ? steer : riderControl(this.ls, targetLean);
