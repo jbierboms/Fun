@@ -15,6 +15,10 @@ export class Input {
     this.prevButtons = {};
     this.twistRef = null;
     this.twist = 0;
+    this.barRef = null;
+    this.barAngle = 0;
+    this.steerSmooth = 0;
+    this.sensitivity = 1;
 
     addEventListener('keydown', (e) => {
       if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) return;
@@ -125,26 +129,45 @@ export class Input {
       if (L && R && gripL > 0.5 && gripR > 0.5) {
         o.handlebar = true;
         source = 'lenker';
-        // Lenkerstange zwischen den Haenden im Rig-Raum
+        // Lenkerstange zwischen den Haenden (im Raum des Rigs)
         const d = new THREE.Vector3().subVectors(R.position, L.position).applyQuaternion(this.xrParent.quaternion);
-        const yaw = Math.atan2(d.z, d.x); // rechte Hand hinten -> rechts
+        const yaw = Math.atan2(d.z, d.x); // rechte Hand nach hinten -> rechts
         const roll = Math.atan2(-d.y, Math.hypot(d.x, d.z)); // rechte Hand tiefer -> rechts
-        steer = clamp(DZ(yaw / 0.4, 0.05) + DZ(roll / 0.55, 0.05), -1, 1);
+        // Neutralstellung = Handhaltung beim Zugreifen (so ist "gerade" immer gerade)
+        if (!this.barRef) {
+          this.barRef = { yaw, roll };
+          this.twistRef = R.quaternion.clone();
+          this.steerSmooth = 0;
+        }
+        const dy = yaw - this.barRef.yaw, dr = roll - this.barRef.roll;
+        this.barAngle = dy;
+        const sens = this.sensitivity;
+        // Hauptsaechlich Drehen (±40° = voll), Kippen nur halb gewichtet
+        let raw = (dy / 0.7 + 0.5 * (dr / 0.7)) * sens;
+        raw = DZ(clamp(raw, -1, 1), 0.07);
+        raw = Math.sign(raw) * Math.abs(raw) ** 1.7; // feinfuehlig um die Mitte
+        this.steerSmooth = damp(this.steerSmooth, raw, 9, dt);
+        steer = this.steerSmooth;
+        // Sehr langsames Nachfuehren der Mitte, wenn kaum gelenkt wird (gegen Drift)
+        if (Math.abs(raw) < 0.05) {
+          this.barRef.yaw += (yaw - this.barRef.yaw) * Math.min(1, dt * 0.15);
+          this.barRef.roll += (roll - this.barRef.roll) * Math.min(1, dt * 0.15);
+        }
         // Gasgriff: Drehung der rechten Hand um die Lenkerachse
-        if (!this.twistRef) this.twistRef = R.quaternion.clone();
         const qr = this.twistRef.clone().invert().multiply(R.quaternion);
         const tw = 2 * Math.atan2(qr.x, qr.w);
-        this.twist = clamp(tw / 0.55, 0, 1);
+        this.twist = clamp(DZ(tw / 0.6, 0.08), 0, 1);
         throttle = Math.max(this.twist, trigR);
-        brake = Math.max(trigL, this._btn('right', 4) > 0.5 ? 1 : 0);
+        brake = trigL;
       } else {
-        this.twistRef = null;
+        this.barRef = null;
+        this.barAngle = 0;
         const [lx] = this._axes('left');
         const [, ry] = this._axes('right');
         const sx = DZ(lx, 0.1);
         if (L || R) {
           if (Math.abs(sx) > 0 || trigR > 0.02 || trigL > 0.02 || Math.abs(ry) > 0.2) source = 'controller';
-          steer = Math.sign(sx) * sx * sx;
+          steer = Math.sign(sx) * Math.abs(sx) ** 1.8 * Math.min(1, this.sensitivity);
           throttle = Math.max(trigR, ry < -0.2 ? DZ(-ry, 0.2) : 0);
           brake = Math.max(trigL, ry > 0.2 ? DZ(ry, 0.2) : 0);
         }

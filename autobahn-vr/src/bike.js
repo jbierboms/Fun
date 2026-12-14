@@ -7,67 +7,109 @@ export const VMAX = 83; // m/s ~ 300 km/h
 export const EYE = new THREE.Vector3(0, 1.36, 0.28);
 
 const lam = (c, o = {}) => new THREE.MeshLambertMaterial({ color: c, flatShading: true, ...o });
+const std = (c, metal, rough, o = {}) => new THREE.MeshStandardMaterial({ color: c, metalness: metal, roughness: rough, ...o });
 
-export function buildBikeModel(accent = 0xd4202c) {
+export function buildBikeModel(accent = 0xd4202c, { ghost = false } = {}) {
   const g = new THREE.Group();
-  const black = lam(0x1a1a1e), dark = lam(0x33343a), chrome = lam(0xb9bcc4), paint = lam(accent);
+  const black = std(0x16171b, 0.1, 0.75), dark = std(0x2e3036, 0.5, 0.45), chrome = std(0xdfe3ea, 1.0, 0.18);
+  const paint = std(accent, 0.35, 0.28), white = std(0xf4f4f6, 0.2, 0.3), tire = std(0x101012, 0, 0.9);
   const add = (geo, mat, x, y, z, rx = 0, ry = 0, rz = 0, parent = g) => {
     const m = new THREE.Mesh(geo, mat);
     m.position.set(x, y, z); m.rotation.set(rx, ry, rz);
     parent.add(m);
     return m;
   };
-  // Raeder
-  const wheel = new THREE.CylinderGeometry(0.33, 0.33, 0.19, 18).rotateZ(Math.PI / 2);
-  const rim = new THREE.CylinderGeometry(0.22, 0.22, 0.2, 10).rotateZ(Math.PI / 2);
-  add(wheel, black, 0, 0.33, 0.72); add(rim, chrome, 0, 0.33, 0.72);
-  const front = new THREE.Group();
-  front.position.set(0, 0, 0);
-  g.add(front);
-  // Rahmen / Motor
-  add(new THREE.BoxGeometry(0.34, 0.36, 0.62), dark, 0, 0.52, 0.02);
-  add(new THREE.CylinderGeometry(0.06, 0.07, 0.8, 8).rotateX(Math.PI / 2 - 0.25), chrome, 0.17, 0.42, 0.55);
-  // Tank
-  const tank = add(new THREE.BoxGeometry(0.42, 0.26, 0.62), paint, 0, 0.92, -0.12, 0.12);
-  tank.scale.set(1, 1, 1);
+  // Raeder: Reifen (Torus) + Felge + Bremsscheibe
+  const tireGeo = new THREE.TorusGeometry(0.27, 0.075, 10, 28).rotateY(Math.PI / 2);
+  const rimGeo = new THREE.CylinderGeometry(0.2, 0.2, 0.06, 20).rotateZ(Math.PI / 2);
+  const discGeo = new THREE.CylinderGeometry(0.15, 0.15, 0.012, 20).rotateZ(Math.PI / 2);
+  const wheel = (parent, x, y, z) => {
+    add(tireGeo, tire, x, y, z, 0, 0, 0, parent);
+    add(rimGeo, dark, x, y, z, 0, 0, 0, parent);
+    add(discGeo, chrome, x + 0.07, y, z, 0, 0, 0, parent);
+  };
+  wheel(g, 0, 0.33, 0.72);
+  // Schwinge, Motor, Auspuff
+  add(new THREE.BoxGeometry(0.06, 0.06, 0.62), dark, 0.1, 0.38, 0.45, 0.25);
+  add(new THREE.BoxGeometry(0.06, 0.06, 0.62), dark, -0.1, 0.38, 0.45, 0.25);
+  add(new THREE.BoxGeometry(0.3, 0.34, 0.5), dark, 0, 0.5, -0.02);
+  for (let k = 0; k < 4; k++) add(new THREE.CylinderGeometry(0.022, 0.022, 0.32, 8), chrome, -0.09 + k * 0.06, 0.48, -0.3, 0.5);
+  add(new THREE.CylinderGeometry(0.065, 0.05, 0.5, 12).rotateX(Math.PI / 2 - 0.3), chrome, 0.16, 0.5, 0.62);
+  add(new THREE.CylinderGeometry(0.068, 0.068, 0.02, 12).rotateX(Math.PI / 2 - 0.3), black, 0.16, 0.57, 0.87);
+  // Rahmen-Seitenverkleidung
+  for (const sx of [-1, 1]) {
+    const side = add(new THREE.BoxGeometry(0.03, 0.32, 0.7), paint, sx * 0.19, 0.72, -0.3, 0, sx * 0.12, 0);
+    side.rotation.x = -0.25;
+    add(new THREE.BoxGeometry(0.032, 0.05, 0.6), white, sx * 0.195, 0.79, -0.32, -0.25, sx * 0.12, 0);
+  }
+  // Tank (rund) mit Streifen
+  const tank = add(new THREE.SphereGeometry(1, 20, 14), paint, 0, 0.93, -0.12);
+  tank.scale.set(0.22, 0.14, 0.34);
+  add(new THREE.CylinderGeometry(0.035, 0.035, 0.015, 12), chrome, 0, 1.065, -0.05);
   // Sitz + Heck
-  add(new THREE.BoxGeometry(0.3, 0.1, 0.55), black, 0, 0.86, 0.38, -0.05);
-  add(new THREE.BoxGeometry(0.26, 0.16, 0.5), paint, 0, 0.88, 0.78, -0.3);
-  add(new THREE.BoxGeometry(0.16, 0.05, 0.04), lam(0xff2020, { emissive: 0x900000 }), 0, 0.95, 1.03);
-  // Verkleidung vorne
-  const fair = add(new THREE.ConeGeometry(0.26, 0.5, 6).rotateX(-Math.PI / 2), paint, 0, 0.9, -0.78, 0.25);
-  fair.scale.set(1, 0.8, 1);
+  add(new THREE.BoxGeometry(0.28, 0.08, 0.5), black, 0, 0.88, 0.36, -0.06);
+  const tail = add(new THREE.ConeGeometry(0.15, 0.6, 4).rotateX(Math.PI / 2).rotateZ(Math.PI / 4), paint, 0, 0.92, 0.8, -0.18);
+  tail.scale.set(1.2, 0.8, 1);
+  add(new THREE.BoxGeometry(0.15, 0.04, 0.03), std(0xff2020, 0, 0.5, { emissive: 0xc00000 }), 0, 0.95, 1.1);
+  // Front: Verkleidung mit Doppelscheinwerfer
+  const nose = add(new THREE.SphereGeometry(1, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2), paint, 0, 0.9, -0.72, -Math.PI / 2 - 0.35);
+  nose.scale.set(0.25, 0.38, 0.22);
+  for (const sx of [-0.08, 0.08]) add(new THREE.CircleGeometry(0.05, 14), std(0xffffff, 0, 0.2, { emissive: 0xfff2cc, emissiveIntensity: 1.5 }), sx, 0.9, -1.09, 0, 0, 0);
   // Lenkkopf (dreht mit)
   const bars = new THREE.Group();
   bars.position.set(0, 1.0, -0.5);
   g.add(bars);
-  add(new THREE.CylinderGeometry(0.018, 0.018, 0.68, 8).rotateZ(Math.PI / 2), chrome, 0, 0.04, 0.12, 0, 0, 0, bars);
-  add(new THREE.CylinderGeometry(0.022, 0.022, 0.13, 8).rotateZ(Math.PI / 2), black, -0.3, 0.04, 0.12, 0, 0, 0, bars);
-  add(new THREE.CylinderGeometry(0.022, 0.022, 0.13, 8).rotateZ(Math.PI / 2), black, 0.3, 0.04, 0.12, 0, 0, 0, bars);
-  // Gabel + Vorderrad an den Lenker gebunden
+  add(new THREE.CylinderGeometry(0.017, 0.017, 0.62, 10).rotateZ(Math.PI / 2), chrome, 0, 0.04, 0.12, 0, 0, 0, bars);
+  for (const sx of [-1, 1]) {
+    add(new THREE.CylinderGeometry(0.024, 0.024, 0.13, 10).rotateZ(Math.PI / 2), black, sx * 0.3, 0.04, 0.12, 0, 0, 0, bars);
+    // Handprotektor
+    const guard = add(new THREE.BoxGeometry(0.04, 0.07, 0.16), paint, sx * 0.34, 0.06, 0.04, 0, sx * 0.3, 0, bars);
+    guard.scale.set(1, 1, 1);
+    // Hebel
+    add(new THREE.BoxGeometry(0.16, 0.012, 0.02), dark, sx * 0.25, 0.05, 0.03, 0, -sx * 0.15, 0, bars);
+  }
   const fork = new THREE.Group();
   bars.add(fork);
-  for (const sx of [-0.1, 0.1]) add(new THREE.CylinderGeometry(0.025, 0.025, 0.85, 8), chrome, sx, -0.36, -0.12, 0.42, 0, 0, fork);
-  add(wheel, black, 0, -0.67, -0.25, 0, 0, 0, fork);
-  add(rim, chrome, 0, -0.67, -0.25, 0, 0, 0, fork);
-  // Scheinwerfer
-  add(new THREE.CircleGeometry(0.08, 12), lam(0xffffff, { emissive: 0xfff4d0 }), 0, 0.9, -1.04);
+  for (const sx of [-0.1, 0.1]) {
+    add(new THREE.CylinderGeometry(0.03, 0.03, 0.5, 10), std(0xc9a23a, 0.9, 0.25), sx, -0.16, -0.04, 0.42, 0, 0, fork);
+    add(new THREE.CylinderGeometry(0.024, 0.024, 0.45, 10), chrome, sx, -0.53, -0.21, 0.42, 0, 0, fork);
+  }
+  wheel(fork, 0, -0.67, -0.25);
+  const fender = add(new THREE.TorusGeometry(0.33, 0.05, 6, 14, Math.PI * 0.55).rotateY(Math.PI / 2), paint, 0, -0.67, -0.25, Math.PI * 0.2, 0, 0, fork);
+  fender.scale.set(1.4, 1, 1);
   // Spiegel
-  for (const sx of [-0.28, 0.28]) {
-    add(new THREE.CylinderGeometry(0.008, 0.008, 0.16, 5), dark, sx, 0.13, 0.08, 0.4, 0, 0, bars);
-    add(new THREE.BoxGeometry(0.1, 0.06, 0.02), dark, sx * 1.05, 0.2, 0.02, 0, 0, 0, bars);
+  for (const sx of [-0.27, 0.27]) {
+    add(new THREE.CylinderGeometry(0.008, 0.008, 0.15, 6), dark, sx, 0.13, 0.04, 0.4, 0, 0, bars);
+    const mir = add(new THREE.SphereGeometry(1, 10, 6), black, sx * 1.08, 0.2, -0.0, 0, 0, 0, bars);
+    mir.scale.set(0.06, 0.035, 0.02);
   }
   // Windschild
-  add(new THREE.PlaneGeometry(0.36, 0.22), new THREE.MeshBasicMaterial({ color: 0x9fc0ff, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false }), 0, 1.24, -0.6, -0.75);
+  add(new THREE.PlaneGeometry(0.34, 0.24), new THREE.MeshBasicMaterial({ color: 0x9fc0ff, transparent: true, opacity: 0.12, side: THREE.DoubleSide, depthWrite: false }), 0, 1.27, -0.62, -0.7);
+  // Instrumententraeger
+  add(new THREE.BoxGeometry(0.3, 0.17, 0.05), black, 0, 1.14, -0.54, -0.55);
+
+  // Schatten (Blob)
+  if (!ghost) {
+    const sh = new THREE.Mesh(new THREE.CircleGeometry(1, 24).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.38, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
+    sh.scale.set(0.45, 1, 1.15);
+    sh.position.y = 0.03;
+    sh.renderOrder = 1;
+    g.add(sh);
+  }
 
   // Fahrer (nur in Verfolgerkamera sichtbar)
   const rider = new THREE.Group();
-  const suit = lam(0x202228), helm = lam(accent);
-  add(new THREE.BoxGeometry(0.4, 0.55, 0.3), suit, 0, 1.25, 0.2, -0.8, 0, 0, rider);
-  add(new THREE.SphereGeometry(0.15, 10, 8), helm, 0, 1.45, -0.08, 0, 0, 0, rider);
+  const suit = std(0x23252c, 0.1, 0.7), helm = std(accent, 0.3, 0.2), visor = std(0x101018, 0.6, 0.1);
+  add(new THREE.BoxGeometry(0.38, 0.5, 0.28), suit, 0, 1.22, 0.18, -0.85, 0, 0, rider);
+  const h = add(new THREE.SphereGeometry(0.15, 16, 12), helm, 0, 1.45, -0.08, 0, 0, 0, rider);
+  h.scale.set(1, 1, 1.1);
+  add(new THREE.SphereGeometry(0.152, 16, 8, -0.9, 1.8, 1.1, 0.6), visor, 0, 1.45, -0.08, 0, Math.PI, 0, rider);
+  add(new THREE.BoxGeometry(0.42, 0.08, 0.22), white, 0, 1.36, 0.08, -0.85, 0, 0, rider);
   for (const sx of [-0.18, 0.18]) {
-    add(new THREE.BoxGeometry(0.1, 0.1, 0.5), suit, sx, 1.2, -0.2, 0.5, 0, 0, rider);
-    add(new THREE.BoxGeometry(0.13, 0.45, 0.13), suit, sx, 0.8, 0.25, 0.9, 0, 0, rider);
+    add(new THREE.BoxGeometry(0.09, 0.09, 0.48), suit, sx, 1.2, -0.2, 0.55, 0, 0, rider);
+    add(new THREE.BoxGeometry(0.13, 0.42, 0.13), suit, sx * 1.1, 0.78, 0.22, 0.95, 0, 0, rider);
+    add(new THREE.BoxGeometry(0.1, 0.35, 0.1), suit, sx * 1.15, 0.6, 0.45, -0.4, 0, 0, rider);
   }
   g.add(rider);
 
@@ -162,7 +204,7 @@ export class Bike {
         targetLean = clamp(Math.atan((wantRight * v) / G), -maxLean, maxLean);
       }
     }
-    this.lean = damp(this.lean, targetLean, this.air ? 1 : 5.5, dt);
+    this.lean = damp(this.lean, targetLean, this.air ? 1 : inp.handlebar ? 3.2 : 5.5, dt);
     yawRate = lerp(steer * v / 2.2, (G * Math.tan(this.lean)) / Math.max(v, 1), slow);
     if (this.air) yawRate *= 0.2;
     // yawRate > 0 = Rechtskurve = Gier nimmt ab

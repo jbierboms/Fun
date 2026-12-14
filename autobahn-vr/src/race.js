@@ -128,7 +128,7 @@ export class Race {
     try { this.best = JSON.parse(localStorage.getItem(KEY(track.id)) || 'null'); } catch { this.best = null; }
     this.ghostModel = null;
     if (this.best?.ghost?.length) {
-      this.ghostModel = buildBikeModel(0x40c8ff);
+      this.ghostModel = buildBikeModel(0x40c8ff, { ghost: true });
       this.ghostModel.traverse((o) => {
         if (o.isMesh) { o.material = o.material.clone(); o.material.transparent = true; o.material.opacity = 0.35; o.material.depthWrite = false; }
       });

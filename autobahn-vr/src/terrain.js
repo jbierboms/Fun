@@ -28,6 +28,46 @@ function makeTreeGeometry() {
   return mergeGeoms(parts);
 }
 
+function colorize(g, col) {
+  g = g.index ? g.toNonIndexed() : g;
+  const c = new Float32Array(g.attributes.position.count * 3);
+  for (let i = 0; i < c.length; i += 3) { c[i] = col.r; c[i + 1] = col.g; c[i + 2] = col.b; }
+  g.setAttribute('color', new THREE.BufferAttribute(c, 3));
+  if (g.attributes.uv) g.deleteAttribute('uv');
+  return g;
+}
+
+function makeLeafGeometry() {
+  return mergeGeoms([
+    colorize(new THREE.CylinderGeometry(0.3, 0.45, 4, 5).translate(0, 2, 0), C(0x5a4030)),
+    colorize(new THREE.IcosahedronGeometry(3.6, 0).translate(0, 6.5, 0), C(0xffffff)),
+    colorize(new THREE.IcosahedronGeometry(2.6, 0).translate(1.6, 7.8, 0.8), C(0xe8e8e8)),
+    colorize(new THREE.IcosahedronGeometry(2.4, 0).translate(-1.4, 7.4, -1.0), C(0xf2f2f2)),
+  ]);
+}
+
+const WALLS = [0xf2ede2, 0xe9e2cf, 0xf5f0e8, 0xe8d9b8, 0xdcd6cc, 0xf0e4c8, 0xd9c9a8].map((h) => C(h));
+const ROOFS = [0xa13d2d, 0x8f3326, 0xb4523a, 0x5a4a44, 0x3c3f46, 0x7a2f25].map((h) => C(h));
+
+function makeHouseGeometry() {
+  // Einheitshaus: Wuerfel 1x1x1 (Boden bei y=0) + Satteldach bis y=1.55
+  const walls = colorize(new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0), C(0xffffff));
+  const r = new THREE.BufferGeometry();
+  const v = [
+    -0.56, 1, -0.53, 0.56, 1, -0.53, 0, 1.55, -0.53,
+    0.56, 1, 0.53, -0.56, 1, 0.53, 0, 1.55, 0.53,
+    -0.56, 1, 0.53, -0.56, 1, -0.53, 0, 1.55, -0.53, -0.56, 1, 0.53, 0, 1.55, -0.53, 0, 1.55, 0.53,
+    0.56, 1, -0.53, 0.56, 1, 0.53, 0, 1.55, 0.53, 0.56, 1, -0.53, 0, 1.55, 0.53, 0, 1.55, -0.53,
+  ];
+  r.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
+  r.computeVertexNormals();
+  const roof = colorize(r, C(0xffffff));
+  roof.computeVertexNormals();
+  const tower = new THREE.BoxGeometry(5, 26, 5).translate(0, 13, 0);
+  const spire = new THREE.ConeGeometry(3.8, 12, 4).rotateY(Math.PI / 4).translate(0, 32, 0);
+  return { walls, roof, tower, spire };
+}
+
 function mergeGeoms(list) {
   let n = 0;
   for (const g of list) n += g.attributes.position.count;
@@ -54,8 +94,29 @@ export class Terrain {
     this.group = new THREE.Group();
     world.scene.add(this.group);
     this.mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+    // feine Farbvariation im Gelaende (gegen flaechige Optik)
+    this.mat.onBeforeCompile = (sh) => {
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vWP;')
+        .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWP = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', `#include <common>
+varying vec3 vWP;
+float tn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
+  float a = fract(sin(dot(i, vec2(127.1,311.7)))*43758.5), b = fract(sin(dot(i+vec2(1,0), vec2(127.1,311.7)))*43758.5);
+  float c = fract(sin(dot(i+vec2(0,1), vec2(127.1,311.7)))*43758.5), d = fract(sin(dot(i+vec2(1,1), vec2(127.1,311.7)))*43758.5);
+  return mix(mix(a,b,f.x), mix(c,d,f.x), f.y); }`)
+        .replace('#include <color_fragment>', `#include <color_fragment>
+{ float n = tn(vWP.xz / 35.0) * 0.6 + tn(vWP.xz / 9.0) * 0.4;
+  diffuseColor.rgb *= 0.86 + 0.26 * n; }`);
+    };
     this.treeMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
     this.treeGeo = makeTreeGeometry();
+    this.leafGeo = makeLeafGeometry();
+    this.houseGeo = makeHouseGeometry();
+    this.houseMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide });
+    this.roofMat = new THREE.MeshLambertMaterial({ color: 0x9a3b2c, flatShading: true, side: THREE.DoubleSide });
+    this.spireMat = new THREE.MeshLambertMaterial({ color: 0x3d6b5c, flatShading: true });
     this.whiteMat = new THREE.MeshLambertMaterial({ color: 0xe8ecef, flatShading: true });
     this.rotors = [];
     this.requested = new Set();
@@ -149,34 +210,87 @@ export class Terrain {
     const grp = new THREE.Group();
     grp.add(mesh);
 
-    // Baeume
+    // Baeume (Nadel + Laub) und Doerfer
     const rand = rng(Math.floor(hash2(cx, cz) * 1e9));
-    const mats = [];
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), sc = new THREE.Vector3(), p = new THREE.Vector3();
-    const tcols = [];
+    const firs = [], leafs = [];
     const TS = 22;
+    const addTree = (x, z, list, s, col) => {
+      const gr = this.ground(x, z);
+      if (gr.w > 0.02) return;
+      if (gr.h + this.world.base > (list === firs ? 2050 : 1500)) return;
+      q.setFromEuler(e.set(0, rand() * 6.28, 0));
+      m4.compose(p.set(x, gr.h - 0.3, z), q, sc.set(s, s * (0.8 + rand() * 0.5), s));
+      list.push([m4.clone(), col]);
+    };
     for (let tz = 0; tz < CHUNK; tz += TS) for (let tx = 0; tx < CHUNK; tx += TS) {
       const x = x0 + tx + rand() * TS, z = z0 + tz + rand() * TS;
       const forest = fbm(x / 900 + 31.7, z / 900 - 12.1, 4);
-      const pr = forest > 0.56 ? 0.85 : forest > 0.5 ? 0.25 : 0.025;
+      const pr = forest > 0.56 ? 0.85 : forest > 0.5 ? 0.25 : 0.03;
       if (rand() > pr) continue;
-      const gr = this.ground(x, z);
-      if (gr.w > 0.02) continue;
-      const alt = gr.h + this.world.base;
-      if (alt > 2050) continue;
-      const s = 0.7 + rand() * 0.9;
-      q.setFromEuler(e.set(0, rand() * 6.28, 0));
-      m4.compose(p.set(x, gr.h - 0.3, z), q, sc.set(s, s * (0.8 + rand() * 0.5), s));
-      mats.push(m4.clone());
-      const hue = 0.25 + rand() * 0.08, l = 0.2 + rand() * 0.12;
-      tcols.push(new THREE.Color().setHSL(hue, 0.45, l));
+      const mix = fbm(x / 400 - 7.3, z / 400 + 3.1, 2);
+      const leafy = forest < 0.56 ? rand() < 0.85 : rand() < mix - 0.15;
+      if (leafy) addTree(x, z, leafs, 0.7 + rand() * 0.7, new THREE.Color().setHSL(0.2 + rand() * 0.1, 0.5, 0.26 + rand() * 0.14));
+      else addTree(x, z, firs, 0.7 + rand() * 0.9, new THREE.Color().setHSL(0.27 + rand() * 0.07, 0.42, 0.17 + rand() * 0.1));
     }
-    let trees = null;
-    if (mats.length) {
-      trees = new THREE.InstancedMesh(this.treeGeo, this.treeMat, mats.length);
-      mats.forEach((m, k) => { trees.setMatrixAt(k, m); trees.setColorAt(k, tcols[k]); });
-      trees.computeBoundingSphere();
-      grp.add(trees);
+
+    const houses = [];
+    let church = null;
+    if (hash2(cx * 7 + 3, cz * 11 + 5) < 0.16) {
+      const vx = x0 + 120 + rand() * 270, vz = z0 + 120 + rand() * 270;
+      let nearRoad = false;
+      this.world.network.forEachSeg(vx, vz, 130, () => { nearRoad = true; });
+      const forest = fbm(vx / 900 + 31.7, vz / 900 - 12.1, 4);
+      const g0 = this.ground(vx, vz);
+      if (!nearRoad && forest < 0.56 && g0.h + this.world.base < 1700) {
+        const ang = rand() * Math.PI;
+        const ca = Math.cos(ang), sa = Math.sin(ang);
+        const n = 8 + Math.floor(rand() * 16);
+        for (let k = 0; k < n * 2 && houses.length < n; k++) {
+          // entlang zweier "Strassen" angeordnet
+          const along = (rand() - 0.5) * 220, side = (rand() < 0.5 ? -1 : 1) * (10 + rand() * 8);
+          const cross = rand() < 0.4;
+          const lx = cross ? side : along, lz = cross ? along * 0.6 : side;
+          const x = vx + lx * ca - lz * sa, z = vz + lx * sa + lz * ca;
+          if (houses.some((h) => (h.x - x) ** 2 + (h.z - z) ** 2 < 15 * 15)) continue;
+          const gr = this.ground(x, z);
+          if (gr.w > 0.01) continue;
+          houses.push({ x, z, y: gr.h - 0.5, w: 7 + rand() * 5, d: 9 + rand() * 5, h: 5 + rand() * 3, yaw: ang + (cross ? Math.PI / 2 : 0) + (rand() - 0.5) * 0.15 });
+          if (rand() < 0.6) addTree(x + (rand() - 0.5) * 16, z + (rand() - 0.5) * 16, leafs, 0.6 + rand() * 0.4, new THREE.Color().setHSL(0.22 + rand() * 0.08, 0.5, 0.3));
+        }
+        if (houses.length > 12) church = { x: vx, z: vz, y: g0.h - 0.5, yaw: ang };
+      }
+    }
+
+    const inst = (geo, mat, list, colorFn) => {
+      if (!list.length) return null;
+      const im = new THREE.InstancedMesh(geo, mat, list.length);
+      list.forEach((it, k) => { im.setMatrixAt(k, it[0]); im.setColorAt(k, colorFn ? colorFn(k) : it[1]); });
+      im.computeBoundingSphere();
+      grp.add(im);
+      return im;
+    };
+    const trees = [inst(this.treeGeo, this.treeMat, firs), inst(this.leafGeo, this.treeMat, leafs)].filter(Boolean);
+    if (houses.length) {
+      const hm = houses.map((h) => {
+        q.setFromEuler(e.set(0, h.yaw, 0));
+        return [new THREE.Matrix4().compose(p.set(h.x, h.y, h.z), q, sc.set(h.w, h.h, h.d))];
+      });
+      inst(this.houseGeo.walls, this.houseMat, hm, () => WALLS[Math.floor(rand() * WALLS.length)]);
+      inst(this.houseGeo.roof, this.houseMat, hm, () => ROOFS[Math.floor(rand() * ROOFS.length)]);
+    }
+    if (church) {
+      const t = new THREE.Group();
+      t.position.set(church.x, church.y, church.z);
+      t.rotation.y = church.yaw;
+      const tower = new THREE.Mesh(this.houseGeo.tower, this.whiteMat);
+      const spire = new THREE.Mesh(this.houseGeo.spire, this.spireMat);
+      const nave = new THREE.Mesh(this.houseGeo.walls, this.whiteMat);
+      nave.scale.set(10, 9, 22); nave.position.z = 13;
+      const naveRoof = new THREE.Mesh(this.houseGeo.roof, this.roofMat);
+      naveRoof.scale.copy(nave.scale); naveRoof.position.copy(nave.position);
+      t.add(tower, spire, nave, naveRoof);
+      grp.add(t);
     }
 
     // Windrad
@@ -209,15 +323,15 @@ export class Terrain {
         grp.add(t);
       }
     }
-    return { grp, trees, rotors };
+    return { grp, trees, rotors, mesh };
   }
 
   _remove(k) {
     const c = this.chunks.get(k);
     if (!c) return;
     this.group.remove(c.grp);
-    c.grp.traverse((o) => { if (o.isMesh && o.geometry !== this.treeGeo && !Object.values(this.turbineGeo).includes(o.geometry)) o.geometry.dispose(); });
-    if (c.trees) c.trees.dispose();
+    c.mesh.geometry.dispose();
+    for (const t of c.trees || []) t.dispose();
     this.chunks.delete(k);
     this.rotors = this.rotors.filter((r) => !c.rotors.includes(r));
   }
@@ -260,7 +374,7 @@ export class Terrain {
     for (const [k, c] of this.chunks) {
       const d = Math.hypot(c.cx - ccx, c.cz - ccz);
       if (d > RADIUS + 2) this._remove(k);
-      else if (c.trees) c.trees.visible = d <= TREE_RADIUS + 0.5;
+      else for (const t of c.trees) t.visible = d <= TREE_RADIUS + 0.5;
     }
     return want.length - built;
   }

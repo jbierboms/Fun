@@ -4,15 +4,15 @@ import * as THREE from 'three';
 export const PALETTES = {
   tag: {
     label: 'Tag', zenith: 0x2f6fc4, horizon: 0xcde2ee, sun: [0.45, 0.62, -0.55], sunColor: 0xfff1dc, sunI: 2.4,
-    hemiSky: 0xcfe2ff, hemiGround: 0x5d6e3c, hemiI: 1.3, fogNear: 250, fogFar: 2700, glow: 0, stars: 0, headlight: 0, sunSize: 0.9994,
+    hemiSky: 0xcfe2ff, hemiGround: 0x5d6e3c, hemiI: 1.3, fogNear: 250, fogFar: 2700, glow: 0, stars: 0, headlight: 0, sunSize: 0.9994, cloud: 0xffffff, cloudGlow: 0x9aa6b8, exposure: 1.0,
   },
   abend: {
     label: 'Abendrot', zenith: 0x231c4a, horizon: 0xff8f5a, sun: [-0.78, 0.09, -0.62], sunColor: 0xffa36a, sunI: 2.2,
-    hemiSky: 0x9787c9, hemiGround: 0x4a3328, hemiI: 1.0, fogNear: 200, fogFar: 2500, glow: 0.25, stars: 0.15, headlight: 30, sunSize: 0.9990,
+    hemiSky: 0x9787c9, hemiGround: 0x4a3328, hemiI: 1.0, fogNear: 200, fogFar: 2500, glow: 0.25, stars: 0, headlight: 20, sunSize: 0.9990, cloud: 0xffc4b0, cloudGlow: 0x8a4858, exposure: 1.1,
   },
   nacht: {
     label: 'Nacht', zenith: 0x02030a, horizon: 0x141c38, sun: [0.35, 0.45, 0.5], sunColor: 0x8ea4d8, sunI: 0.5,
-    hemiSky: 0x34467a, hemiGround: 0x0c0c14, hemiI: 0.5, fogNear: 100, fogFar: 1900, glow: 1.0, stars: 1, headlight: 120, sunSize: 0.9996,
+    hemiSky: 0x34467a, hemiGround: 0x0c0c14, hemiI: 0.5, fogNear: 100, fogFar: 1900, glow: 1.0, stars: 1, headlight: 70, sunSize: 0.9996, cloud: 0x2a3150, cloudGlow: 0x151a2c, exposure: 1.2,
   },
 };
 
@@ -48,8 +48,8 @@ void main(){
   col += uSunColor * (pow(max(sd, 0.0), 8.0) * 0.35 + pow(max(sd, 0.0), 64.0) * 0.4);
   col = mix(col, uSunColor * 1.6 + vec3(0.3), smoothstep(uSunSize, uSunSize + 0.0004, sd));
   if (uStars > 0.0 && h > 0.0) {
-    vec3 g = floor(d * 180.0);
-    float s = step(0.996, h3(g)) * smoothstep(0.0, 0.25, h);
+    vec3 g = floor(d * 420.0);
+    float s = step(0.9975, h3(g)) * smoothstep(0.0, 0.25, h);
     col += vec3(s) * uStars * 0.9;
   }
   if (h < 0.0) col = mix(uHorizon, uHorizon * 0.55, clamp(-h * 6.0, 0.0, 1.0));

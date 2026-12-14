@@ -45,7 +45,7 @@ float lineMask = 0.0;
     float laneF = fract((u - lm) / ${LANE.toFixed(1)});
     float track = smoothstep(0.08, 0.0, abs(laneF - 0.27)) + smoothstep(0.08, 0.0, abs(laneF - 0.73));
     float n = rhash(floor(vec2(u * 3.0, v * 1.5)));
-    vec3 asph = vec3(0.17, 0.17, 0.19) * (0.92 + 0.12 * n) * (1.0 - 0.12 * track);
+    vec3 asph = vec3(0.21, 0.21, 0.225) * (0.92 + 0.12 * n) * (1.0 - 0.12 * track);
     if (u < lm - 0.3 || u > rEdge + 0.3) asph *= 1.12;
     diffuseColor.rgb = mix(asph, vec3(0.93, 0.93, 0.9), lineMask);
   } else {
@@ -437,6 +437,8 @@ export class RoadNetwork {
     const tunnelPos = [], tunnelIdx = [], lightPos = [], lightIdx = [];
     const railPos = [], railIdx = [], postPos = [], postIdx = [];
     const pillars = [];
+    const posts = [];
+    const signs = [];
     const v3 = (arr, x, y, z) => arr.push(x, y, z);
 
     for (const r of roads) {
@@ -521,7 +523,24 @@ export class RoadNetwork {
         }
       }
 
-      // --- Brueckenpfeiler ---
+      // --- Leitpfosten alle 50 m ---
+      if (!r.tunnel && !r.bridge) {
+        let lastK = -1;
+        for (let i = 0; i < n; i++) {
+          const k = Math.floor(r.s[i] / 50);
+          if (k === lastK) continue;
+          lastK = k;
+          const rx = -r.tz[i], rz = r.tx[i];
+          for (const side of [1, -1]) {
+            const off = (hw + 1.15) * side;
+            posts.push({ x: r.x[i] + rx * off, y: r.y[i], z: r.z[i] + rz * off, yaw: Math.atan2(r.tx[i], r.tz[i]), right: side > 0 });
+          }
+        }
+      }
+
+      // --- Ausfahrtsschild vor Abzweigungen ---
+      if (r.kind === 'link' && r.oneway) this._planSign(r, signs);
+
       if (r.bridge) {
         for (let i = 3; i < n - 3; i += 6) {
           const g = this.world.rawHeight(r.x[i], r.z[i]);
@@ -557,6 +576,21 @@ export class RoadNetwork {
     if (lightIdx.length) mk(lightPos, lightIdx, mats.tunnelLight);
     if (railIdx.length) mk(railPos, railIdx, mats.rail);
     if (postIdx.length) mk(postPos, postIdx, mats.post);
+    if (posts.length) {
+      const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), one = new THREE.Vector3(1, 1, 1), pp = new THREE.Vector3();
+      const pm = new THREE.InstancedMesh(postGeometry(), mats.postWhite, posts.length);
+      const rm = new THREE.InstancedMesh(reflectorGeometry(), mats.reflector, posts.length);
+      const orange = new THREE.Color(0xff9a20), white = new THREE.Color(0xffffff);
+      posts.forEach((p, k) => {
+        q.setFromEuler(e.set(0, p.yaw, 0));
+        m4.compose(pp.set(p.x, p.y, p.z), q, one);
+        pm.setMatrixAt(k, m4); rm.setMatrixAt(k, m4);
+        rm.setColorAt(k, p.right ? orange : white);
+      });
+      pm.computeBoundingSphere(); rm.computeBoundingSphere();
+      this.group.add(pm, rm);
+    }
+    for (const sg of signs) this.group.add(makeSign(sg, mats));
     if (pillars.length) {
       const im = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), mats.concrete, pillars.length);
       const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
@@ -568,6 +602,30 @@ export class RoadNetwork {
       im.computeBoundingSphere();
       this.group.add(im);
     }
+  }
+
+  _planSign(link, signs) {
+    this.signCount = this.signCount || 0;
+    if (this.signCount > 400) return;
+    const n0 = link.nodes[0];
+    const occ = (this.nodeOcc.get(n0) || []).find((o) => o.road !== link && o.road.kind !== 'link' && o.road.oneway && o.road.y && o.k < o.road.nodes.length - 1);
+    if (!occ) return;
+    let m = occ.road;
+    let i = m.origDense[occ.k] - 45;
+    if (i < 0) {
+      // auf der vorherigen Fahrbahn zurueckgehen
+      const prev = (this.nodeOcc.get(m.nodes[0]) || []).find((o) => o.road !== m && o.road.oneway && o.road.kind !== 'link' && o.road.y && o.k === o.road.nodes.length - 1);
+      if (prev && prev.road.n + i > 0) { m = prev.road; i = prev.road.n - 1 + i; }
+      else if (m.origDense[occ.k] > 15) i = 0;
+      else return;
+    }
+    const t = link.tags;
+    const dest = (t.destination || t['destination:street'] || '').split(';').map((x) => x.trim()).filter(Boolean).slice(0, 3);
+    const ref = (t['destination:ref'] || '').split(';')[0];
+    const rx = -m.tz[i], rz = m.tx[i];
+    const off = m.hw + 3;
+    signs.push({ x: m.x[i] + rx * off, y: m.y[i], z: m.z[i] + rz * off, yaw: Math.atan2(-m.tx[i], -m.tz[i]), lines: dest.length ? dest : ['Ausfahrt'], ref });
+    this.signCount++;
   }
 
   // Punkt auf Strasse an (road, i, t) mit lateralem Versatz
@@ -645,4 +703,79 @@ export class RoadNetwork {
     out.sort((a, b) => a.d - b.d);
     return out;
   }
+}
+
+let _postGeo = null, _reflGeo = null;
+function postGeometry() {
+  if (_postGeo) return _postGeo;
+  const white = new THREE.BoxGeometry(0.12, 0.85, 0.12).translate(0, 0.42, 0).toNonIndexed();
+  const black = new THREE.BoxGeometry(0.125, 0.25, 0.125).translate(0, 0.98, 0).toNonIndexed();
+  const parts = [[white, 0xf4f4f0], [black, 0x15161a]];
+  let n = 0;
+  for (const [g] of parts) n += g.attributes.position.count;
+  const P = new Float32Array(n * 3), N = new Float32Array(n * 3), Cc = new Float32Array(n * 3);
+  let o = 0;
+  for (const [g, hex] of parts) {
+    const c = new THREE.Color(hex);
+    P.set(g.attributes.position.array, o); N.set(g.attributes.normal.array, o);
+    for (let i = 0; i < g.attributes.position.count; i++) { Cc[o + i * 3] = c.r; Cc[o + i * 3 + 1] = c.g; Cc[o + i * 3 + 2] = c.b; }
+    o += g.attributes.position.array.length;
+  }
+  _postGeo = new THREE.BufferGeometry();
+  _postGeo.setAttribute('position', new THREE.BufferAttribute(P, 3));
+  _postGeo.setAttribute('normal', new THREE.BufferAttribute(N, 3));
+  _postGeo.setAttribute('color', new THREE.BufferAttribute(Cc, 3));
+  return _postGeo;
+}
+function reflectorGeometry() {
+  if (_reflGeo) return _reflGeo;
+  // zeigt in beide Richtungen entlang der Strasse
+  _reflGeo = new THREE.BoxGeometry(0.06, 0.12, 0.13).translate(0, 0.98, 0);
+  return _reflGeo;
+}
+
+function makeSign(sg, mats) {
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 256;
+  const x = c.getContext('2d');
+  x.fillStyle = '#1d4f9e'; x.fillRect(0, 0, 512, 256);
+  x.strokeStyle = '#ffffff'; x.lineWidth = 10; x.strokeRect(12, 12, 488, 232);
+  x.fillStyle = '#ffffff'; x.textBaseline = 'middle';
+  const lines = sg.lines;
+  const fs = lines.length > 2 ? 46 : 56;
+  x.font = `600 ${fs}px "DIN Alternate", "Arial Narrow", system-ui, sans-serif`;
+  let y = 128 - ((lines.length - 1) * (fs + 8)) / 2 - (sg.ref ? 0 : 0);
+  for (const l of lines) {
+    let t = l;
+    while (x.measureText(t).width > 360 && t.length > 4) t = t.slice(0, -2);
+    if (t !== l) t += '.';
+    x.fillText(t, 40, y);
+    y += fs + 8;
+  }
+  // Pfeil schraeg rechts
+  x.save(); x.translate(450, 190); x.rotate(-Math.PI / 4);
+  x.beginPath(); x.moveTo(0, -34); x.lineTo(22, -6); x.lineTo(8, -6); x.lineTo(8, 30); x.lineTo(-8, 30); x.lineTo(-8, -6); x.lineTo(-22, -6); x.closePath(); x.fill();
+  x.restore();
+  if (sg.ref) {
+    x.fillStyle = '#ffffff'; x.fillRect(400, 30, 90, 60);
+    x.fillStyle = '#1d4f9e'; x.font = 'bold 40px system-ui, sans-serif'; x.textAlign = 'center';
+    x.fillText(sg.ref.replace(/^A\s*/, 'A'), 445, 62);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  const g = new THREE.Group();
+  const board = new THREE.Mesh(new THREE.PlaneGeometry(5, 2.5), new THREE.MeshLambertMaterial({ map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.25 }));
+  board.position.y = 4.3;
+  const back = new THREE.Mesh(new THREE.BoxGeometry(5.1, 2.6, 0.1), mats.post);
+  back.position.set(0, 4.3, -0.07);
+  g.add(board, back);
+  for (const sx of [-1.8, 1.8]) {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 5.6, 0.16), mats.post);
+    post.position.set(sx, 2.3, -0.12);
+    g.add(post);
+  }
+  g.position.set(sg.x, sg.y - 0.5, sg.z);
+  g.rotation.y = sg.yaw;
+  return g;
 }

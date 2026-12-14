@@ -10,6 +10,7 @@ import { Bike, buildBikeModel, EYE } from './bike.js';
 import { Input } from './input.js';
 import { EngineAudio } from './audio.js';
 import { Hud } from './hud.js';
+import { Scenery } from './scenery.js';
 import { Traffic } from './traffic.js';
 import { Race, buildRoute, bestTime } from './race.js';
 import { PLACES, TRACKS } from './tracks.js';
@@ -20,7 +21,7 @@ const params = new URLSearchParams(location.search);
 
 // ---------- Einstellungen ----------
 const SETTINGS_KEY = 'avr-settings';
-const defaults = { mode: 'free', place: 'fra', track: 'avus', palette: 'abend', traffic: true, assist: true, vignette: 0.6, tilt: false, custom: null };
+const defaults = { mode: 'free', place: 'fra', track: 'avus', palette: 'abend', traffic: true, assist: true, vignette: 0.6, tilt: false, sens: 1, custom: null };
 let settings = { ...defaults };
 try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}')); } catch { /* egal */ }
 const save = () => localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
@@ -64,6 +65,9 @@ function setupMenu() {
   $('assist').checked = settings.assist;
   $('tilt').checked = settings.tilt;
   $('vignette').value = String(settings.vignette);
+  $('sens').value = String(settings.sens);
+  const sensOut = () => { $('sensv').textContent = Math.round(parseFloat($('sens').value) * 100) + ' %'; };
+  $('sens').oninput = sensOut; sensOut();
 
   $('search').onsubmit = async (e) => {
     e.preventDefault();
@@ -106,6 +110,7 @@ function setupMenu() {
     settings.assist = $('assist').checked;
     settings.tilt = $('tilt').checked;
     settings.vignette = parseFloat($('vignette').value);
+    settings.sens = parseFloat($('sens').value);
     save();
     start().catch((e) => { console.error(e); status('Fehler: ' + e.message, true); $('start').disabled = false; });
   };
@@ -138,6 +143,7 @@ async function start() {
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.setSize(innerWidth, innerHeight);
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.xr.enabled = true;
   renderer.xr.setReferenceSpaceType('local');
   renderer.xr.setFoveation(0.5);
@@ -158,8 +164,23 @@ async function start() {
     rail: new THREE.MeshLambertMaterial({ color: 0xc4c8cc, side: THREE.DoubleSide }),
     post: new THREE.MeshLambertMaterial({ color: 0x6d7075, side: THREE.DoubleSide }),
     concrete: new THREE.MeshLambertMaterial({ color: 0x9a9890, flatShading: true }),
+    postWhite: new THREE.MeshLambertMaterial({ vertexColors: true }),
+    reflector: new THREE.MeshBasicMaterial({ color: 0xffffff }),
   };
   const pal = sky.apply(settings.palette, { roadMat });
+  renderer.toneMappingExposure = pal.exposure ?? 1;
+  // Umgebungs-Licht fuer glaenzende Materialien (aus dem Himmel)
+  {
+    const pm = new THREE.PMREMGenerator(renderer);
+    const envScene = new THREE.Scene();
+    envScene.add(sky.mesh.clone());
+    const groundMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(pal.hemiGround).multiplyScalar(0.8), side: THREE.BackSide });
+    const groundM = new THREE.Mesh(new THREE.SphereGeometry(4000, 16, 8, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), groundMat);
+    envScene.add(groundM);
+    scene.environment = pm.fromScene(envScene, 0, 1, 6000).texture;
+    scene.environmentIntensity = settings.palette === 'nacht' ? 0.35 : 0.9;
+    pm.dispose();
+  }
 
   // Welt
   status('Lade Höhendaten …');
@@ -173,6 +194,8 @@ async function start() {
   };
   world.network = new RoadNetwork(world);
   world.terrain = new Terrain(world);
+  const scenery = new Scenery(scene, base);
+  scenery.apply(pal);
 
   // Kachel-Lader fuer OSM
   const tiles = new Map();
@@ -236,6 +259,7 @@ async function start() {
   model.add(head, head.target);
 
   const input = new Input(renderer, offset);
+  input.sensitivity = settings.sens;
   const audio = new EngineAudio();
   const hud = new Hud(model, rig, camera);
   const traffic = new Traffic(world, { enabled: settings.traffic });
@@ -338,10 +362,11 @@ async function start() {
       else if (race) race.respawn();
       else respawnFree(world, bike);
     }
-    if (ev.recenter) needRecenter = 1;
+    if (ev.recenter) { needRecenter = 1; input.barRef = null; }
 
     if (!paused) {
       bike.update(dt, inp);
+      if (inp.handlebar) model.userData.bars.rotation.y = -clamp(input.barAngle, -0.7, 0.7);
       for (const e of bike.events) {
         audio.burst(e);
         if (e === 'crash') { input.pulse('both', 1, 400); hud.message('Crash!', '', 1.2, '#ff6060'); }
@@ -352,6 +377,7 @@ async function start() {
       if (hit && hit.rel > 3) bike.crash(clamp(hit.rel / 20, 0.4, 1.5));
       if (race) race.update(dt, ev);
       world.terrain.animate(dt);
+      scenery.update(dt, bike.pos);
       accel = damp(accel, (bike.speed - lastSpeed) / Math.max(dt, 1e-3), 4, dt);
       lastSpeed = bike.speed;
       // leichte Motor-Vibration im Griff

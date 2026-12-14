@@ -31,6 +31,7 @@ function merge(list) {
 
 function carGeo() {
   return merge([
+    box(2.1, 0.02, 4.9, 0, 0.04, 0, 0x000000),
     box(1.82, 0.62, 4.4, 0, 0.6, 0, 0xffffff),
     box(1.6, 0.5, 2.2, 0, 1.15, 0.25, 0x9aa0a8),
     box(1.62, 0.42, 2.0, 0, 1.13, 0.25, 0x30343c),
@@ -46,6 +47,7 @@ function carLights() {
 }
 function truckGeo() {
   return merge([
+    box(2.8, 0.02, 15.4, 0, 0.04, 0, 0x000000),
     box(2.5, 2.9, 2.3, 0, 1.95, -6.4, 0xd0d4da),
     box(2.3, 0.8, 1.2, 0, 2.6, -7.3, 0x2a3038),
     box(2.55, 3.4, 12.2, 0, 2.5, 1.1, 0xffffff),
