@@ -259,11 +259,13 @@ export class RoadNetwork {
 
   // Terrain an Strassen anpassen. Gibt {h, w} zurueck.
   carve(x, z, h) {
-    let bw = 0, bt = h, bd = Infinity;
+    let bw = 0, bt = h, bd = Infinity, cap = Infinity;
     this.forEachSeg(x, z, 44, (road, i) => {
       if (!road.y || road.bridge || road.tunnel) return;
       const p = this._proj(road, i, x, z);
       const d = Math.sqrt(p.d2);
+      // Gelaende-Dreiecke (16 m Raster) duerfen nie ueber eine Fahrbahn ragen
+      if (d < road.hw + 22) cap = Math.min(cap, lerp(road.y[i], road.y[i + 1], p.t) - 0.35);
       const inner = road.hw + 2.0, outer = inner + 30;
       if (d >= outer) return;
       let w = d <= inner ? 1 : 1 - (d - inner) / (outer - inner);
@@ -272,7 +274,7 @@ export class RoadNetwork {
         bw = w; bd = d; bt = lerp(road.y[i], road.y[i + 1], p.t) - 0.3;
       }
     });
-    return { h: lerp(h, bt, bw), w: bw };
+    return { h: Math.min(lerp(h, bt, bw), cap), w: bw };
   }
 
   // Gibt die Hoehe des Strassenkoerpers inkl. Boeschung zurueck (fuer Offroad).

@@ -4,118 +4,221 @@ import { clamp, damp, lerp, wrapAngle, segProject } from './util.js';
 
 const G = 9.81;
 export const VMAX = 83; // m/s ~ 300 km/h
-export const EYE = new THREE.Vector3(0, 1.36, 0.28);
+export const EYE = new THREE.Vector3(0, 1.46, 0.3);
 
 const lam = (c, o = {}) => new THREE.MeshLambertMaterial({ color: c, flatShading: true, ...o });
 const std = (c, metal, rough, o = {}) => new THREE.MeshStandardMaterial({ color: c, metalness: metal, roughness: rough, ...o });
+const lacquer = (c) => new THREE.MeshPhysicalMaterial({ color: c, metalness: 0.45, roughness: 0.38, clearcoat: 1, clearcoatRoughness: 0.06 });
 
-export function buildBikeModel(accent = 0xd4202c, { ghost = false } = {}) {
+export const LIVERIES = {
+  rot: { label: 'Rot / Weiß', main: 0xc8101e, second: 0xf2f2f4, rim: 0x1a1a1e },
+  blau: { label: 'Blau / Weiß', main: 0x1240b8, second: 0xf2f2f4, rim: 0xd0a020 },
+  gelb: { label: 'Gelb / Schwarz', main: 0xf2b705, second: 0x141418, rim: 0x141418 },
+  gruen: { label: 'Grün / Schwarz', main: 0x3fb52a, second: 0x141418, rim: 0x141418 },
+  schwarz: { label: 'Schwarz / Gold', main: 0x17171b, second: 0xc8a040, rim: 0xc8a040 },
+  orange: { label: 'Orange / Grau', main: 0xff6a10, second: 0x3a3d44, rim: 0xff6a10 },
+};
+
+// Seitenprofil (z = Laenge, negativ = vorne; y = Hoehe) -> abgerundeter Koerper der Breite w
+function profile(pts, w, bevel, smooth = true) {
+  let p2;
+  if (smooth) {
+    const c = new THREE.CatmullRomCurve3(pts.map(([z, y]) => new THREE.Vector3(-z, y, 0)), true, 'centripetal', 0.5);
+    p2 = c.getPoints(pts.length * 8).map((v) => new THREE.Vector2(v.x, v.y));
+    p2.pop();
+  } else p2 = pts.map(([z, y]) => new THREE.Vector2(-z, y));
+  const sh = new THREE.Shape(p2);
+  const depth = Math.max(0.002, w - 2 * bevel);
+  const g = new THREE.ExtrudeGeometry(sh, {
+    depth, bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel * 0.7, bevelSegments: 6, curveSegments: 6,
+  });
+  g.translate(0, 0, -depth / 2);
+  g.rotateY(Math.PI / 2);
+  g.computeVertexNormals();
+  return g;
+}
+
+// Breite entlang der Laenge veraendern (spitze Nase, schmales Heck)
+function taper(geo, fn) {
+  const p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) p.setX(i, p.getX(i) * fn(p.getZ(i), p.getY(i)));
+  p.needsUpdate = true;
+  geo.computeVertexNormals();
+  return geo;
+}
+const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const noseTaper = (z, y) => (0.42 + 0.58 * ss(-1.13, -0.62, z)) * (1 - 0.18 * ss(0.9, 1.15, y));
+const tailTaper = (z) => 1 - 0.45 * ss(0.4, 1.12, z);
+
+export function buildBikeModel(livery = 'rot', { ghost = false } = {}) {
+  const L = typeof livery === 'number' ? { main: livery, second: 0xf2f2f4, rim: 0x1a1a1e } : LIVERIES[livery] || LIVERIES.rot;
   const g = new THREE.Group();
-  const black = std(0x16171b, 0.1, 0.75), dark = std(0x2e3036, 0.5, 0.45), chrome = std(0xdfe3ea, 1.0, 0.18);
-  const paint = std(accent, 0.35, 0.28), white = std(0xf4f4f6, 0.2, 0.3), tire = std(0x101012, 0, 0.9);
-  const add = (geo, mat, x, y, z, rx = 0, ry = 0, rz = 0, parent = g) => {
+  const paint = lacquer(L.main), paint2 = lacquer(L.second);
+  const black = std(0x141518, 0.2, 0.6), carbon = std(0x202226, 0.6, 0.35), alu = std(0xaab0b8, 0.9, 0.3);
+  const chrome = std(0xe6e9ee, 1.0, 0.12), tire = std(0x0e0e10, 0, 0.92), rimMat = std(L.rim, 0.6, 0.35);
+  const gold = std(0xd8a838, 1.0, 0.25), caliper = std(0xd02020, 0.5, 0.35), ti = std(0x8a8f99, 1.0, 0.28);
+  const add = (geo, mat, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, parent = g) => {
     const m = new THREE.Mesh(geo, mat);
     m.position.set(x, y, z); m.rotation.set(rx, ry, rz);
     parent.add(m);
     return m;
   };
-  // Raeder: Reifen (Torus) + Felge + Bremsscheibe
-  const tireGeo = new THREE.TorusGeometry(0.27, 0.075, 10, 28).rotateY(Math.PI / 2);
-  const rimGeo = new THREE.CylinderGeometry(0.2, 0.2, 0.06, 20).rotateZ(Math.PI / 2);
-  const discGeo = new THREE.CylinderGeometry(0.15, 0.15, 0.012, 20).rotateZ(Math.PI / 2);
-  const wheel = (parent, x, y, z) => {
-    add(tireGeo, tire, x, y, z, 0, 0, 0, parent);
-    add(rimGeo, dark, x, y, z, 0, 0, 0, parent);
-    add(discGeo, chrome, x + 0.07, y, z, 0, 0, 0, parent);
+
+  // --- Raeder ---
+  const wheel = (parent, x, y, z, rear) => {
+    const w = new THREE.Group();
+    w.position.set(x, y, z);
+    parent.add(w);
+    const tr = rear ? 0.09 : 0.075;
+    add(new THREE.TorusGeometry(0.33 - tr, tr, 12, 36).rotateY(Math.PI / 2), tire, 0, 0, 0, 0, 0, 0, w);
+    add(new THREE.TorusGeometry(0.235, 0.018, 6, 36).rotateY(Math.PI / 2), rimMat, 0, 0, 0, 0, 0, 0, w);
+    add(new THREE.CylinderGeometry(0.05, 0.05, 0.12, 14).rotateZ(Math.PI / 2), alu, 0, 0, 0, 0, 0, 0, w);
+    const spoke = new THREE.BoxGeometry(0.02, 0.19, 0.035).translate(0, 0.135, 0);
+    for (let k = 0; k < 5; k++) add(spoke, rimMat, 0, 0, 0, (k * Math.PI * 2) / 5, 0, 0, w);
+    const disc = new THREE.RingGeometry(0.1, 0.155, 32).rotateY(Math.PI / 2);
+    const discMat = std(0xc8ccd2, 0.9, 0.3, { side: THREE.DoubleSide });
+    for (const sx of rear ? [-0.07] : [-0.065, 0.065]) {
+      add(disc, discMat, sx, 0, 0, 0, 0, 0, w);
+      add(new THREE.BoxGeometry(0.035, 0.09, 0.07), caliper, sx * 1.25, 0.1, rear ? 0.1 : 0.11, 0.5, 0, 0, w);
+    }
+    return w;
   };
-  wheel(g, 0, 0.33, 0.72);
-  // Schwinge, Motor, Auspuff
-  add(new THREE.BoxGeometry(0.06, 0.06, 0.62), dark, 0.1, 0.38, 0.45, 0.25);
-  add(new THREE.BoxGeometry(0.06, 0.06, 0.62), dark, -0.1, 0.38, 0.45, 0.25);
-  add(new THREE.BoxGeometry(0.3, 0.34, 0.5), dark, 0, 0.5, -0.02);
-  for (let k = 0; k < 4; k++) add(new THREE.CylinderGeometry(0.022, 0.022, 0.32, 8), chrome, -0.09 + k * 0.06, 0.48, -0.3, 0.5);
-  add(new THREE.CylinderGeometry(0.065, 0.05, 0.5, 12).rotateX(Math.PI / 2 - 0.3), chrome, 0.16, 0.5, 0.62);
-  add(new THREE.CylinderGeometry(0.068, 0.068, 0.02, 12).rotateX(Math.PI / 2 - 0.3), black, 0.16, 0.57, 0.87);
-  // Rahmen-Seitenverkleidung
-  for (const sx of [-1, 1]) {
-    const side = add(new THREE.BoxGeometry(0.03, 0.32, 0.7), paint, sx * 0.19, 0.72, -0.3, 0, sx * 0.12, 0);
-    side.rotation.x = -0.25;
-    add(new THREE.BoxGeometry(0.032, 0.05, 0.6), white, sx * 0.195, 0.79, -0.32, -0.25, sx * 0.12, 0);
+  wheel(g, 0, 0.33, 0.74, true);
+
+  // --- Schwinge, Motor, Auspuff ---
+  for (const sx of [-0.13, 0.13]) {
+    const sw = new THREE.Mesh(profile([[0.02, 0.5], [0.76, 0.37], [0.76, 0.3], [0.02, 0.4]], 0.045, 0.012, false), alu);
+    sw.position.x = sx;
+    g.add(sw);
   }
-  // Tank (rund) mit Streifen
-  const tank = add(new THREE.SphereGeometry(1, 20, 14), paint, 0, 0.93, -0.12);
-  tank.scale.set(0.22, 0.14, 0.34);
-  add(new THREE.CylinderGeometry(0.035, 0.035, 0.015, 12), chrome, 0, 1.065, -0.05);
-  // Sitz + Heck
-  add(new THREE.BoxGeometry(0.28, 0.08, 0.5), black, 0, 0.88, 0.36, -0.06);
-  const tail = add(new THREE.ConeGeometry(0.15, 0.6, 4).rotateX(Math.PI / 2).rotateZ(Math.PI / 4), paint, 0, 0.92, 0.8, -0.18);
-  tail.scale.set(1.2, 0.8, 1);
-  add(new THREE.BoxGeometry(0.15, 0.04, 0.03), std(0xff2020, 0, 0.5, { emissive: 0xc00000 }), 0, 0.95, 1.1);
-  // Front: Verkleidung mit Doppelscheinwerfer
-  const nose = add(new THREE.SphereGeometry(1, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2), paint, 0, 0.9, -0.72, -Math.PI / 2 - 0.35);
-  nose.scale.set(0.25, 0.38, 0.22);
-  for (const sx of [-0.08, 0.08]) add(new THREE.CircleGeometry(0.05, 14), std(0xffffff, 0, 0.2, { emissive: 0xfff2cc, emissiveIntensity: 1.5 }), sx, 0.9, -1.09, 0, 0, 0);
-  // Lenkkopf (dreht mit)
+  add(new THREE.BoxGeometry(0.28, 0.3, 0.42), carbon, 0, 0.44, -0.04);
+  add(new THREE.CylinderGeometry(0.11, 0.11, 0.3, 16).rotateZ(Math.PI / 2), alu, 0, 0.4, 0.12);
+  // Rahmen (Alu-Brueckenrahmen sichtbar unter dem Tank)
+  for (const sx of [-1, 1]) add(new THREE.BoxGeometry(0.035, 0.09, 0.62), alu, sx * 0.175, 0.78, -0.18, 0.42);
+  // Auspuff unter dem Heck (seitlich, kurz)
+  add(new THREE.CylinderGeometry(0.07, 0.08, 0.42, 16).rotateX(Math.PI / 2), ti, 0.17, 0.5, 0.52, -0.32);
+  add(new THREE.CylinderGeometry(0.06, 0.06, 0.03, 16).rotateX(Math.PI / 2), carbon, 0.17, 0.57, 0.73, -0.32);
+  add(new THREE.TorusGeometry(0.03, 0.012, 6, 12), carbon, 0.17, 0.585, 0.755, -0.32);
+  // Fussrasten
+  for (const sx of [-1, 1]) add(new THREE.CylinderGeometry(0.012, 0.012, 0.12, 8).rotateZ(Math.PI / 2), alu, sx * 0.2, 0.42, 0.28);
+
+  // --- Verkleidung (Hauptfarbe), schlank und spitz ---
+  g.add(new THREE.Mesh(taper(profile([
+    [-1.13, 0.86], [-1.02, 0.975], [-0.86, 1.07], [-0.68, 1.12], [-0.50, 1.04], [-0.36, 0.96], [-0.22, 0.80],
+    [-0.10, 0.62], [-0.18, 0.52], [-0.36, 0.58], [-0.46, 0.74], [-0.66, 0.82], [-0.90, 0.82], [-1.07, 0.80],
+  ], 0.34, 0.06), noseTaper), paint));
+  // Dekor-Streifen in Zweitfarbe (liegt minimal auf der Flanke)
+  g.add(new THREE.Mesh(taper(profile([
+    [-0.98, 0.925], [-0.66, 0.985], [-0.40, 0.885], [-0.19, 0.70], [-0.24, 0.655], [-0.44, 0.82], [-0.68, 0.925], [-0.98, 0.885],
+  ], 0.392, 0, true), noseTaper), paint2));
+  // Bauchschale (Carbon), Motor sichtbar dazwischen
+  g.add(new THREE.Mesh(profile([[-0.30, 0.50], [-0.12, 0.30], [0.12, 0.27], [0.18, 0.36], [0.05, 0.48], [-0.15, 0.56]], 0.3, 0.04), carbon));
+  // Lufteinlass + Doppelscheinwerfer
+  add(new THREE.BoxGeometry(0.06, 0.05, 0.05), black, 0, 0.84, -1.11);
+  const lampMat = std(0xffffff, 0, 0.1, { emissive: 0xfff3d6, emissiveIntensity: 2.2 });
+  for (const sx of [-1, 1]) {
+    const l = add(new THREE.BoxGeometry(0.085, 0.03, 0.05), lampMat, sx * 0.065, 0.925, -1.06, 0, sx * 0.55, sx * -0.25);
+    l.scale.set(1, 1, 1);
+    // LED-Tagfahrlicht
+    add(new THREE.BoxGeometry(0.07, 0.008, 0.02), lampMat, sx * 0.09, 0.962, -1.02, 0, sx * 0.6, sx * -0.3);
+  }
+
+  // --- Tank ---
+  g.add(new THREE.Mesh(profile([[-0.48, 0.98], [-0.30, 1.06], [-0.05, 1.075], [0.15, 0.99], [0.22, 0.9], [0.05, 0.84], [-0.40, 0.92]], 0.36, 0.08), paint));
+  // Mittelstreifen auf dem Tank
+  g.add(new THREE.Mesh(profile([[-0.44, 1.02], [-0.30, 1.1], [-0.05, 1.112], [0.13, 1.02], [0.12, 0.96], [-0.42, 0.96]], 0.07, 0.0), paint2));
+  add(new THREE.CylinderGeometry(0.04, 0.04, 0.012, 16), alu, 0, 1.115, -0.18);
+  // Tankpad
+  add(new THREE.BoxGeometry(0.16, 0.01, 0.12), carbon, 0, 1.03, 0.16, -0.5);
+
+  // --- Sitz + Heck ---
+  g.add(new THREE.Mesh(profile([[0.15, 0.97], [0.55, 0.99], [0.62, 0.94], [0.20, 0.88]], 0.28, 0.04), black));
+  g.add(new THREE.Mesh(taper(profile([[0.12, 0.88], [0.55, 0.95], [1.05, 1.10], [1.12, 1.05], [0.95, 0.95], [0.50, 0.80], [0.20, 0.70]], 0.22, 0.045), tailTaper), paint));
+  g.add(new THREE.Mesh(taper(profile([[0.62, 0.97], [1.05, 1.11], [1.08, 1.085], [0.62, 0.945]], 0.226, 0, false), tailTaper), paint2));
+  add(new THREE.BoxGeometry(0.14, 0.03, 0.04), std(0xff1a1a, 0, 0.4, { emissive: 0xff0000, emissiveIntensity: 1.5 }), 0, 1.06, 1.125, -0.5);
+  // Kennzeichenhalter
+  add(new THREE.BoxGeometry(0.03, 0.03, 0.25), black, 0, 0.9, 1.05, 0.6);
+  add(new THREE.BoxGeometry(0.2, 0.11, 0.01), std(0xf0f0f0, 0, 0.6), 0, 0.82, 1.15, 0.25);
+
+  // --- Windschild (getoent, gewoelbt) ---
+  const scr = add(new THREE.CylinderGeometry(0.15, 0.17, 0.26, 24, 1, true, Math.PI - 1.1, 2.2),
+    new THREE.MeshPhysicalMaterial({ color: 0x8fa8c0, metalness: 0, roughness: 0.04, transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide }),
+    0, 1.2, -0.6, 0.78);
+  scr.scale.set(1, 1, 0.8);
+  // Spiegel an der Verkleidung
+  for (const sx of [-1, 1]) {
+    add(new THREE.BoxGeometry(0.1, 0.015, 0.02), black, sx * 0.25, 1.09, -0.68, 0, 0, sx * 0.3);
+    const mir = add(new THREE.SphereGeometry(1, 14, 8), paint, sx * 0.31, 1.12, -0.68);
+    mir.scale.set(0.075, 0.04, 0.035);
+    add(new THREE.BoxGeometry(0.1, 0.05, 0.005), std(0x3a4652, 0.4, 0.15), sx * 0.31, 1.12, -0.645);
+  }
+  // Instrumententraeger (Carbon)
+  add(new THREE.BoxGeometry(0.29, 0.16, 0.04), carbon, 0, 1.15, -0.535, -0.55);
+
+  // --- Lenkkopf: Gabel, Vorderrad, Stummellenker (dreht mit) ---
   const bars = new THREE.Group();
   bars.position.set(0, 1.0, -0.5);
   g.add(bars);
-  add(new THREE.CylinderGeometry(0.017, 0.017, 0.62, 10).rotateZ(Math.PI / 2), chrome, 0, 0.04, 0.12, 0, 0, 0, bars);
+  add(new THREE.BoxGeometry(0.3, 0.025, 0.12), alu, 0, 0.01, 0.06, 0, 0, 0, bars); // obere Gabelbruecke
   for (const sx of [-1, 1]) {
-    add(new THREE.CylinderGeometry(0.024, 0.024, 0.13, 10).rotateZ(Math.PI / 2), black, sx * 0.3, 0.04, 0.12, 0, 0, 0, bars);
-    // Handprotektor
-    const guard = add(new THREE.BoxGeometry(0.04, 0.07, 0.16), paint, sx * 0.34, 0.06, 0.04, 0, sx * 0.3, 0, bars);
-    guard.scale.set(1, 1, 1);
-    // Hebel
-    add(new THREE.BoxGeometry(0.16, 0.012, 0.02), dark, sx * 0.25, 0.05, 0.03, 0, -sx * 0.15, 0, bars);
+    // Stummel nach aussen, leicht nach unten/hinten
+    add(new THREE.CylinderGeometry(0.016, 0.016, 0.22, 10).rotateZ(Math.PI / 2), alu, sx * 0.22, -0.02, 0.1, 0, sx * -0.2, sx * 0.12, bars);
+    add(new THREE.CylinderGeometry(0.023, 0.025, 0.12, 12).rotateZ(Math.PI / 2), black, sx * 0.33, -0.035, 0.13, 0, sx * -0.2, sx * 0.12, bars);
+    add(new THREE.CylinderGeometry(0.026, 0.026, 0.02, 12).rotateZ(Math.PI / 2), alu, sx * 0.395, -0.042, 0.145, 0, sx * -0.2, sx * 0.12, bars);
+    add(new THREE.BoxGeometry(0.17, 0.012, 0.022), alu, sx * 0.29, -0.01, 0.04, 0, sx * 0.3, 0, bars); // Hebel
+    add(new THREE.BoxGeometry(0.05, 0.04, 0.04), black, sx * 0.17, -0.01, 0.08, 0, 0, 0, bars); // Armatur
   }
   const fork = new THREE.Group();
   bars.add(fork);
   for (const sx of [-0.1, 0.1]) {
-    add(new THREE.CylinderGeometry(0.03, 0.03, 0.5, 10), std(0xc9a23a, 0.9, 0.25), sx, -0.16, -0.04, 0.42, 0, 0, fork);
-    add(new THREE.CylinderGeometry(0.024, 0.024, 0.45, 10), chrome, sx, -0.53, -0.21, 0.42, 0, 0, fork);
+    add(new THREE.CylinderGeometry(0.032, 0.032, 0.48, 14), gold, sx, -0.17, -0.04, 0.42, 0, 0, fork);
+    add(new THREE.CylinderGeometry(0.026, 0.026, 0.46, 14), chrome, sx, -0.53, -0.21, 0.42, 0, 0, fork);
   }
-  wheel(fork, 0, -0.67, -0.25);
-  const fender = add(new THREE.TorusGeometry(0.33, 0.05, 6, 14, Math.PI * 0.55).rotateY(Math.PI / 2), paint, 0, -0.67, -0.25, Math.PI * 0.2, 0, 0, fork);
-  fender.scale.set(1.4, 1, 1);
-  // Spiegel
-  for (const sx of [-0.27, 0.27]) {
-    add(new THREE.CylinderGeometry(0.008, 0.008, 0.15, 6), dark, sx, 0.13, 0.04, 0.4, 0, 0, bars);
-    const mir = add(new THREE.SphereGeometry(1, 10, 6), black, sx * 1.08, 0.2, -0.0, 0, 0, 0, bars);
-    mir.scale.set(0.06, 0.035, 0.02);
-  }
-  // Windschild
-  add(new THREE.PlaneGeometry(0.34, 0.24), new THREE.MeshBasicMaterial({ color: 0x9fc0ff, transparent: true, opacity: 0.12, side: THREE.DoubleSide, depthWrite: false }), 0, 1.27, -0.62, -0.7);
-  // Instrumententraeger
-  add(new THREE.BoxGeometry(0.3, 0.17, 0.05), black, 0, 1.14, -0.54, -0.55);
+  wheel(fork, 0, -0.67, -0.25, false);
+  const fender = add(new THREE.TorusGeometry(0.33, 0.05, 6, 16, Math.PI * 0.5).rotateY(Math.PI / 2), paint, 0, -0.67, -0.25, Math.PI * 0.22, 0, 0, fork);
+  fender.scale.set(1.5, 1, 1);
 
   // Schatten (Blob)
   if (!ghost) {
     const sh = new THREE.Mesh(new THREE.CircleGeometry(1, 24).rotateX(-Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.38, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
-    sh.scale.set(0.45, 1, 1.15);
+      new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.4, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
+    sh.scale.set(0.42, 1, 1.15);
     sh.position.y = 0.03;
     sh.renderOrder = 1;
     g.add(sh);
   }
 
-  // Fahrer (nur in Verfolgerkamera sichtbar)
+  // Fahrer (nur in Verfolgerkamera sichtbar) – Gliedmassen zwischen Gelenkpunkten
   const rider = new THREE.Group();
-  const suit = std(0x23252c, 0.1, 0.7), helm = std(accent, 0.3, 0.2), visor = std(0x101018, 0.6, 0.1);
-  add(new THREE.BoxGeometry(0.38, 0.5, 0.28), suit, 0, 1.22, 0.18, -0.85, 0, 0, rider);
-  const h = add(new THREE.SphereGeometry(0.15, 16, 12), helm, 0, 1.45, -0.08, 0, 0, 0, rider);
-  h.scale.set(1, 1, 1.1);
-  add(new THREE.SphereGeometry(0.152, 16, 8, -0.9, 1.8, 1.1, 0.6), visor, 0, 1.45, -0.08, 0, Math.PI, 0, rider);
-  add(new THREE.BoxGeometry(0.42, 0.08, 0.22), white, 0, 1.36, 0.08, -0.85, 0, 0, rider);
-  for (const sx of [-0.18, 0.18]) {
-    add(new THREE.BoxGeometry(0.09, 0.09, 0.48), suit, sx, 1.2, -0.2, 0.55, 0, 0, rider);
-    add(new THREE.BoxGeometry(0.13, 0.42, 0.13), suit, sx * 1.1, 0.78, 0.22, 0.95, 0, 0, rider);
-    add(new THREE.BoxGeometry(0.1, 0.35, 0.1), suit, sx * 1.15, 0.6, 0.45, -0.4, 0, 0, rider);
+  const suit = std(0x1e2026, 0.1, 0.65), leather2 = std(L.main, 0.2, 0.5), helm = lacquer(L.main), visor = std(0x0c0c12, 0.8, 0.08);
+  const V = (x, y, z) => new THREE.Vector3(x, y, z);
+  const limb = (a, b, r, mat) => {
+    const d = new THREE.Vector3().subVectors(b, a);
+    const m = new THREE.Mesh(new THREE.CapsuleGeometry(r, Math.max(0.01, d.length() - r), 4, 10), mat);
+    m.position.copy(a).addScaledVector(d, 0.5);
+    m.quaternion.setFromUnitVectors(V(0, 1, 0), d.normalize());
+    rider.add(m);
+    return m;
+  };
+  const hip = V(0, 1.0, 0.32), chest = V(0, 1.36, -0.02);
+  const t = limb(hip, chest, 0.16, suit); t.scale.set(1.15, 1, 0.85);
+  limb(V(0, 1.12, 0.36), V(0, 1.38, 0.12), 0.06, leather2); // Rueckenprotektor
+  const h = add(new THREE.SphereGeometry(0.15, 20, 14), helm, 0, 1.5, -0.14, 0, 0, 0, rider);
+  h.scale.set(1, 0.95, 1.12);
+  add(new THREE.SphereGeometry(0.153, 20, 10, Math.PI - 0.9, 1.8, 1.2, 0.55), visor, 0, 1.5, -0.14, 0, 0, 0, rider);
+  for (const sx of [-1, 1]) {
+    const sh = V(sx * 0.19, 1.34, -0.02), elb = V(sx * 0.27, 1.12, -0.2), grip = V(sx * 0.33, 0.98, -0.37);
+    limb(sh, elb, 0.055, suit); limb(elb, grip, 0.048, suit);
+    add(new THREE.SphereGeometry(0.045, 10, 8), black, grip.x, grip.y + 0.01, grip.z, 0, 0, 0, rider);
+    const hp = V(sx * 0.14, 1.0, 0.3), knee = V(sx * 0.23, 0.8, -0.06), foot = V(sx * 0.21, 0.45, 0.26);
+    limb(hp, knee, 0.075, suit); limb(knee, foot, 0.06, leather2);
+    add(new THREE.BoxGeometry(0.08, 0.07, 0.2), black, foot.x, foot.y, foot.z - 0.02, 0, 0, 0, rider);
   }
   g.add(rider);
 
   // Cockpit-Display-Halter
   const dashAnchor = new THREE.Group();
-  dashAnchor.position.set(0, 1.17, -0.5);
+  dashAnchor.position.set(0, 1.17, -0.52);
   dashAnchor.rotation.x = -0.55;
   g.add(dashAnchor);
 

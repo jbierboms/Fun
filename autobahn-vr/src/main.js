@@ -6,7 +6,7 @@ import { fetchWays, tileKey, tileBBox, TILE, searchPlace } from './osm.js';
 import { RoadNetwork, makeRoadMaterial } from './roads.js';
 import { Terrain } from './terrain.js';
 import { Sky, PALETTES } from './sky.js';
-import { Bike, buildBikeModel, EYE } from './bike.js';
+import { Bike, buildBikeModel, EYE, LIVERIES } from './bike.js';
 import { Input } from './input.js';
 import { EngineAudio } from './audio.js';
 import { Hud } from './hud.js';
@@ -21,7 +21,7 @@ const params = new URLSearchParams(location.search);
 
 // ---------- Einstellungen ----------
 const SETTINGS_KEY = 'avr-settings';
-const defaults = { mode: 'free', place: 'fra', track: 'avus', palette: 'abend', traffic: true, assist: true, vignette: 0.6, tilt: false, sens: 1, custom: null };
+const defaults = { mode: 'free', place: 'fra', track: 'avus', palette: 'abend', traffic: true, assist: true, vignette: 0.6, tilt: false, sens: 1, livery: 'rot', custom: null };
 let settings = { ...defaults };
 try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}')); } catch { /* egal */ }
 const save = () => localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
@@ -61,6 +61,9 @@ function setupMenu() {
   const pal = $('palette');
   for (const [k, p] of Object.entries(PALETTES)) pal.add(new Option(p.label, k));
   pal.value = settings.palette;
+  const liv = $('livery');
+  for (const [k, l] of Object.entries(LIVERIES)) liv.add(new Option(l.label, k));
+  liv.value = settings.livery;
   $('traffic').checked = settings.traffic;
   $('assist').checked = settings.assist;
   $('tilt').checked = settings.tilt;
@@ -106,6 +109,7 @@ function setupMenu() {
   $('start').onclick = () => {
     settings.place = placeSel.value;
     settings.palette = pal.value;
+    settings.livery = $('livery').value;
     settings.traffic = $('traffic').checked;
     settings.assist = $('assist').checked;
     settings.tilt = $('tilt').checked;
@@ -249,7 +253,7 @@ async function start() {
   };
 
   // Motorrad
-  const model = buildBikeModel();
+  const model = buildBikeModel(settings.livery);
   scene.add(model);
   const bike = new Bike(world, model);
   const head = new THREE.SpotLight(0xfff1d6, pal.headlight, 160, 0.45, 0.5, 1.2);
@@ -405,7 +409,13 @@ async function start() {
       }
     } else {
       offset.position.set(0, 0, 0); offset.rotation.set(0, 0, 0);
-      if (camMode === 'cockpit') {
+      if (G.debugCam) {
+        // Showroom-Kamera (nur fuer Screenshots/Debug)
+        camera.position.copy(G.debugCam);
+        camera.lookAt(bike.pos.x, bike.pos.y + 0.75, bike.pos.z);
+        camera.fov = 40;
+        model.userData.rider.visible = !!G.debugRider;
+      } else if (camMode === 'cockpit') {
         camera.position.copy(EYE);
         camera.rotation.set(look.pitch, look.yaw, 0, 'YXZ');
         camera.fov = 72 + clamp(bike.speed / 83, 0, 1) * 10;
