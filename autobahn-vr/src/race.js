@@ -4,7 +4,8 @@ import { buildBikeModel } from './bikemodels.js';
 import { circuitRoute } from './circuits.js';
 import { clamp, formatTime, lerp, wrapAngle } from './util.js';
 
-const KEY = (id) => 'avr-best-' + id;
+// best2: neue Fahrleistungen, alte Bestzeiten waeren nicht mehr erreichbar
+const KEY = (id) => 'avr-best2-' + id;
 
 export function buildRoute(world, track) {
   const net = world.network, proj = world.proj;

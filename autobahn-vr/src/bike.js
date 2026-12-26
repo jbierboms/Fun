@@ -1,7 +1,7 @@
 // Motorrad: Modell + Arcade-Fahrphysik.
 import * as THREE from 'three';
 import { clamp, damp, lerp, wrapAngle, segProject } from './util.js';
-import { stepLean, riderControl, WB } from './dynamics.js';
+import { barSteer, nextSteerMode, riderControl, stepLean, WB } from './dynamics.js';
 import { SPECS } from './specs.js';
 
 const G = 9.81;
@@ -29,6 +29,9 @@ export class Bike {
     this.frozen = false;
     this.ls = { lean: 0, rate: 0, delta: 0, yawRate: 0 };
     this.steerAngle = 0;
+    this.thr = 0;
+    this.cs = 0; // VR-Lenker: 0 = wie Fahrrad, 1 = Gegenlenken
+    this.leanCmd = 0;
   }
 
   get forward() { return new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)); }
@@ -39,6 +42,7 @@ export class Bike {
     this.yaw = yaw;
     this.speed = 0; this.lean = 0; this.vy = 0; this.air = false; this.grade = 0; this.pitch = 0;
     this.ls = { lean: 0, rate: 0, delta: 0, yawRate: 0 };
+    this.thr = 0; this.cs = 0; this.leanCmd = 0;
     this.surf = this.world.network.surface(x, z, y + 0.5);
   }
 
@@ -58,11 +62,14 @@ export class Bike {
     const net = this.world.network;
     let v = this.speed;
     const off = this.offroad && !this.air;
-    const vmax = off ? 24 : this.spec.vmax;
-    const thr = this.frozen ? 0 : inp.throttle;
-    let a = thr * this.spec.acc * Math.max(0, 1 - (v / vmax) ** 2);
+    const { acc, power, vmax } = this.spec;
+    // Gasannahme mit etwas Verzoegerung, Gaswegnahme schneller
+    const want = this.frozen ? 0 : inp.throttle;
+    const thr = (this.thr = damp(this.thr, want, want > this.thr ? 4.5 : 10, dt));
+    // Unten begrenzt die Haftung, oben die Leistung; Luftwiderstand passend zur Hoechstgeschwindigkeit
+    let a = off ? thr * acc * Math.max(0, 1 - (v / 24) ** 2) : thr * Math.min(acc, power / Math.max(v, 1)) - (power / vmax ** 3) * v * v;
     a -= inp.brake * this.spec.brake;
-    if (thr < 0.05) a -= 0.9 + v * 0.012;
+    if (thr < 0.05) a -= 0.9 + v * 0.008;
     if (off) a -= 1.5 + 0.004 * v * v;
     if (this.frozen) a = -12;
     if (this.air) a = -0.002 * v * v;
@@ -72,11 +79,19 @@ export class Bike {
     // Lenken / Schräglage – Einspurmodell mit Countersteering (siehe dynamics.js)
     const maxLean = this.spec.lean * clamp(v / 12, 0.2, 1);
     const steer = inp.steer;
-    let targetLean = steer * maxLean * 0.9;
-
-    // VR-Lenker: Eingabe = Lenkimpuls (Lenker rechts -> Bike kippt links -> Linkskurve).
-    // Tastatur/Stick: ein "virtueller Fahrer" erzeugt den passenden Gegenlenk-Impuls.
-    const u = inp.handlebar ? steer : riderControl(this.ls, targetLean);
+    let targetLean = steer * maxLean * 0.9, yawBar = 0;
+    if (inp.handlebar) {
+      this.cs = nextSteerMode(this.cs, v, inp.bar, dt);
+      const b = barSteer(inp.bar, inp.barRoll, v, this.cs, maxLean);
+      // Je schneller, desto traeger rollt das Bike (Kreiselwirkung der Raeder)
+      const roll = lerp(2.0, 0.9, clamp(v / 65, 0, 1)) * dt;
+      this.leanCmd += clamp(b.lean - this.leanCmd, -roll, roll);
+      targetLean = this.leanCmd; yawBar = b.yaw;
+    } else {
+      this.cs = v > 7 ? 1 : 0; this.leanCmd = this.ls.lean;
+    }
+    // Der "virtuelle Fahrer" erzeugt den Gegenlenk-Impuls, der zur Ziel-Schraeglage fuehrt.
+    const u = riderControl(this.ls, targetLean);
     let yawPhys = 0;
     if (!this.air) {
       const hit = stepLean(this.ls, v, u, dt, this.spec.lean);
@@ -89,9 +104,9 @@ export class Bike {
       this.ls.rate *= 0.98;
     }
     // Schritttempo: direkt lenken (kein Gegenlenken), Bike bleibt aufrecht
-    const s = clamp((v - 2) / 6, 0, 1);
-    const yawLow = (v * Math.tan(steer * 0.55)) / WB;
-    if (s < 1) { this.ls.lean *= 1 - (1 - s) * Math.min(1, dt * 6); }
+    const s = inp.handlebar ? this.cs : clamp((v - 2) / 6, 0, 1);
+    const yawLow = inp.handlebar ? yawBar : (v * Math.tan(steer * 0.55)) / WB;
+    if (s < 1 && !inp.handlebar) { this.ls.lean *= 1 - (1 - s) * Math.min(1, dt * 6); }
     this.lean = this.ls.lean;
     this.steerAngle = lerp(steer * 0.55, this.ls.delta || 0, s);
     let yawRate = lerp(yawLow, yawPhys, s);

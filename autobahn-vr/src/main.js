@@ -10,6 +10,7 @@ import { Bike } from './bike.js';
 import { buildBikeModel, LIVERIES } from './bikemodels.js';
 import { SPECS } from './specs.js';
 import { Input } from './input.js';
+import { SpeedFx } from './speedfx.js';
 import { EngineAudio } from './audio.js';
 import { Hud } from './hud.js';
 import { Scenery } from './scenery.js';
@@ -283,6 +284,8 @@ async function start() {
   const hud = new Hud(model, rig, camera, spec, { night: settings.palette === 'nacht' });
   const traffic = new Traffic(world, { enabled: settings.traffic && !mock.elements });
 
+  const speedFx = new SpeedFx(scene, pal);
+
   let race = null;
   if (track?.circuit) {
     await loadTile(tileKey(origin.lat, origin.lon));
@@ -365,7 +368,7 @@ async function start() {
   let muted = false;
   let tileCheck = 0;
   let lastSpeed = 0;
-  let accel = 0, trip = 0;
+  let accel = 0, trip = 0, rumble = 0;
   const clock = new THREE.Clock();
   const tmpV = new THREE.Vector3(), tmpQ = new THREE.Quaternion(), tmpE = new THREE.Euler();
 
@@ -398,6 +401,8 @@ async function start() {
       bike.events.length = 0;
       const hit = traffic.update(dt, bike);
       if (hit && hit.rel > 3) bike.crash(clamp(hit.rel / 20, 0.4, 1.5));
+      for (const p of traffic.passes) audio.whoosh(p.rel, p.truck);
+      speedFx.update(bike);
       if (race) race.update(dt, ev);
       world.terrain.animate(dt);
       scenery.update(dt, bike.pos);
@@ -406,6 +411,9 @@ async function start() {
       trip += (bike.speed * dt) / 1000;
       // leichte Motor-Vibration im Griff
       if (xr && inp.throttle > 0.6 && Math.random() < 0.05) input.pulse('right', 0.08 + inp.throttle * 0.08, 30);
+      // Fahrbahn und Wind im Lenker, nimmt mit dem Tempo zu
+      rumble -= dt;
+      if (xr && rumble <= 0 && bike.speed > 20 && !bike.air) { rumble = 0.11; input.pulse('both', 0.12 * clamp((bike.speed - 20) / 45, 0, 1) * (0.5 + Math.random()), 25); }
     }
 
     // Kamera-Rig folgt dem Motorrad
@@ -438,11 +446,11 @@ async function start() {
       } else if (camMode === 'cockpit') {
         camera.position.copy(EYE);
         camera.rotation.set(look.pitch, look.yaw, 0, 'YXZ');
-        camera.fov = 72 + clamp(bike.speed / 83, 0, 1) * 10;
+        camera.fov = 70 + clamp(bike.speed / 65, 0, 1) * 18;
       } else {
         camera.position.set(0, 2.4, 6.2);
         camera.rotation.set(-0.16 + look.pitch * 0.5, look.yaw, 0, 'YXZ');
-        camera.fov = 70;
+        camera.fov = 66 + clamp(bike.speed / 65, 0, 1) * 16;
       }
       if (bike.shake > 0) { camera.position.x += (Math.random() - 0.5) * bike.shake * 0.2; camera.position.y += (Math.random() - 0.5) * bike.shake * 0.2; }
       camera.updateProjectionMatrix();

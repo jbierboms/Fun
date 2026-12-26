@@ -9,7 +9,7 @@ export class Input {
     this.renderer = renderer;
     this.keys = new Set();
     this.edges = new Set();
-    this.out = { throttle: 0, brake: 0, steer: 0, handlebar: false, source: 'keyboard' };
+    this.out = { throttle: 0, brake: 0, steer: 0, handlebar: false, bar: 0, barRoll: 0, source: 'keyboard' };
     this.kbSteer = 0;
     this.hands = { left: null, right: null };
     this.prevButtons = {};
@@ -17,7 +17,6 @@ export class Input {
     this.twist = 0;
     this.barRef = null;
     this.barAngle = 0;
-    this.steerSmooth = 0;
     this.sensitivity = 1;
 
     addEventListener('keydown', (e) => {
@@ -137,19 +136,16 @@ export class Input {
         if (!this.barRef) {
           this.barRef = { yaw, roll };
           this.twistRef = R.quaternion.clone();
-          this.steerSmooth = 0;
+          o.bar = o.barRoll = 0;
         }
         const dy = yaw - this.barRef.yaw, dr = roll - this.barRef.roll;
         this.barAngle = dy;
-        const sens = this.sensitivity;
-        // Lenkimpuls (Countersteering): Drehen des Lenkers (±30° = voll), Kippen/Druecken schwaecher
-        let raw = (dy / 0.5 + 0.3 * (dr / 0.6)) * sens;
-        raw = DZ(clamp(raw, -1, 1), 0.04);
-        raw = Math.sign(raw) * Math.abs(raw) ** 1.5; // feinfuehlig um die Mitte
-        this.steerSmooth = damp(this.steerSmooth, raw, 14, dt);
-        steer = this.steerSmooth;
+        // Rohe Winkel; was sie bewirken (Fahrrad oder Gegenlenken), entscheidet dynamics.js je nach Tempo
+        const raw = DZ(dy, 0.012);
+        o.bar = damp(o.bar, clamp(raw * this.sensitivity, -0.9, 0.9), 22, dt);
+        o.barRoll = damp(o.barRoll, clamp(DZ(dr, 0.03) * this.sensitivity, -0.9, 0.9), 10, dt);
         // Sehr langsames Nachfuehren der Mitte, wenn kaum gelenkt wird (gegen Drift)
-        if (Math.abs(raw) < 0.02) {
+        if (Math.abs(dy) < 0.02) {
           this.barRef.yaw += (yaw - this.barRef.yaw) * Math.min(1, dt * 0.05);
           this.barRef.roll += (roll - this.barRef.roll) * Math.min(1, dt * 0.05);
         }

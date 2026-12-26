@@ -41,6 +41,32 @@ export function stepLean(st, v, u, dt, maxLean = MAX_LEAN) {
   return hit;
 }
 
+// VR-Lenker. bar = Lenkerdrehung (rad, rechts +), roll = rechte Hand tiefer (rad), cs = 0 Fahrrad .. 1 Gegenlenken.
+// Langsam zeigt der Lenker dorthin, wo es hingeht. Schnell kippt ein Druck am rechten Griff (Lenker nach links)
+// das Bike nach rechts. Beides hat umgekehrtes Vorzeichen und darf sich nicht mischen: Gewechselt wird, wenn der
+// Lenker etwa gerade steht. Nur weit ausserhalb des Uebergangs wird der Wechsel erzwungen.
+const CS_LOW = 6.5, CS_HIGH = 8; // m/s, dazwischen bleibt die letzte Art
+const LOW_LEAN = 0.5;
+export function nextSteerMode(cs, v, bar, dt) {
+  const to = v < CS_LOW ? 0 : v > CS_HIGH ? 1 : cs > 0.5 ? 1 : 0;
+  if (cs === to) return cs;
+  const straight = Math.abs(bar) < 0.06, forced = to ? v > 12 : v < 4;
+  if (!straight && !forced && (cs === 0 || cs === 1)) return cs;
+  const step = dt * (straight ? 5 : 1.5);
+  return to ? Math.min(1, cs + step) : Math.max(0, cs - step);
+}
+const soft = (x) => { const c = Math.max(-1, Math.min(1, x)); return c * (0.5 + 0.5 * Math.abs(c)); };
+export function barSteer(bar, roll, v, cs, maxLean) {
+  // Fahrrad: Lenker 1:1, die Schraeglage folgt aus der Kurve
+  const ve = Math.max(v, 0.1), k = 1 - 0.45 * Math.max(0, Math.min(1, (v - 3) / 5));
+  const lim = (G * Math.tan(LOW_LEAN)) / ve;
+  const yaw = Math.max(-lim, Math.min(lim, (v * Math.tan(Math.max(-0.65, Math.min(0.65, bar)) * k)) / WB));
+  const leanLow = Math.atan((yaw * v) / G);
+  // Gegenlenken: Druck bestimmt die Schraeglage; Gewicht nach innen (Hand tiefer) hilft mit
+  const leanHigh = Math.max(-0.95, Math.min(0.95, -soft(bar / 0.42) + 0.3 * soft(roll / 0.6))) * maxLean;
+  return { yaw, lean: leanLow + (leanHigh - leanLow) * cs };
+}
+
 // Automatischer "Fahrer" fuer Tastatur/Stick: gibt den passenden Lenkimpuls fuer eine Ziel-Schraeglage.
 export function riderControl(st, target) {
   const ff = (-SELF * G * Math.tan(target)) / RIDER; // Haltekraft fuer stationaere Kurve

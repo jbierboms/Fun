@@ -23,7 +23,12 @@ varying vec4 vRoad;
 uniform float uGlow;
 float rhash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
 float rnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
-  return mix(mix(rhash(i), rhash(i+vec2(1,0)), f.x), mix(rhash(i+vec2(0,1)), rhash(i+vec2(1,1)), f.x), f.y); }`)
+  return mix(mix(rhash(i), rhash(i+vec2(1,0)), f.x), mix(rhash(i+vec2(0,1)), rhash(i+vec2(1,1)), f.x), f.y); }
+// Asphalt in drei Groessen: gibt dem Auge auch in der Mitte der Fahrbahn Halt (Tempogefuehl)
+float roadGrain(float u, float v){ float w = fwidth(v);
+  return 0.45 * rnoise(vec2(u * 0.9, v * 0.12))
+    + 0.75 * mix(rnoise(vec2(u * 2.4, v * 1.1)), 0.5, smoothstep(0.25, 0.9, w))
+    + 0.5 * mix(rnoise(vec2(u * 11.0, v * 7.0)), 0.5, smoothstep(0.03, 0.12, w)) - 0.35; }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
 float lineMask = 0.0;
 {
@@ -48,17 +53,23 @@ float lineMask = 0.0;
     }
     float laneF = fract((u - lm) / ${LANE.toFixed(1)});
     float track = smoothstep(0.08, 0.0, abs(laneF - 0.27)) + smoothstep(0.08, 0.0, abs(laneF - 0.73));
-    float n = 0.6 * rnoise(vec2(u * 0.9, v * 0.12)) + 0.4 * rnoise(vec2(u * 9.0, v * 5.0)) * (1.0 - smoothstep(0.1, 0.5, fwidth(v) * 5.0));
-    vec3 asph = vec3(0.185, 0.19, 0.21) * (0.92 + 0.12 * n) * (1.0 - 0.12 * track);
+    float n = roadGrain(u, v);
+    vec3 asph = vec3(0.185, 0.19, 0.21) * (0.84 + 0.26 * n) * (1.0 - 0.12 * track);
     if (u < lm - 0.3 || u > rEdge + 0.3) asph *= 1.12;
+    // Quernaehte und ausgebesserte Stellen
+    float cell = floor(v / 24.0), jv = abs(mod(v, 24.0) - 4.0 - 14.0 * rhash(vec2(cell, 3.0)));
+    asph *= 1.0 - 0.38 * (1.0 - smoothstep(0.035, 0.035 + av, jv)) * min(1.0, 0.12 / av);
+    vec2 pc = vec2(floor((u - lm) / ${LANE.toFixed(1)}), floor(v / 37.0)); float ph = rhash(pc + 11.0);
+    if (ph > 0.84) { float pl = mod(v, 37.0) - 6.0, pe = min(min(pl, 5.0 + 22.0 * fract(ph * 91.0) - pl), min(laneF, 1.0 - laneF) * ${LANE.toFixed(1)} - 0.35);
+      asph *= 1.0 - 0.17 * smoothstep(-av, av, pe); }
     diffuseColor.rgb = mix(asph, vec3(0.93, 0.93, 0.9), lineMask);
   } else if (kind > 2.5) {
     // Rennstrecke: x/z = Curb links/rechts, durchgezogene Randlinien, Gummiabrieb
     float W = vRoad.y * 2.0 + 3.0 * ${LANE.toFixed(1)}, e = min(u, W - u), k = u < W * 0.5 ? vRoad.x : vRoad.z;
     float aa = fwidth(u) * 0.8 + 0.002, av = fwidth(v) * 0.8 + 0.002;
-    float n = 0.6 * rnoise(vec2(u * 0.9, v * 0.12)) + 0.4 * rnoise(vec2(u * 9.0, v * 5.0)) * (1.0 - smoothstep(0.1, 0.5, fwidth(v) * 5.0));
+    float n = roadGrain(u, v);
     float c = (u - W * 0.5) / (W * 0.5);
-    vec3 asph = vec3(0.17, 0.17, 0.18) * (0.93 + 0.1 * n) * (1.0 - 0.22 * exp(-c * c * 5.0));
+    vec3 asph = vec3(0.17, 0.17, 0.18) * (0.86 + 0.22 * n) * (1.0 - 0.22 * exp(-c * c * 5.0));
     lineMask = 1.0 - smoothstep(0.09 - aa, 0.09 + aa, abs(e - vRoad.y));
     vec3 col = mix(asph, vec3(0.93, 0.93, 0.9), lineMask);
     float m = mod(v, 3.0), st = smoothstep(-av, av, m) * (1.0 - smoothstep(1.5 - av, 1.5 + av, m));

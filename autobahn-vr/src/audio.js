@@ -106,6 +106,18 @@ export class EngineAudio {
     src.start(t); src.stop(t + 1);
   }
 
+  // Windstoss beim Vorbeifahren
+  whoosh(rel, truck) {
+    if (!this.ctx || this.muted) return;
+    const ctx = this.ctx, t = ctx.currentTime, k = clamp(rel / 35, 0.2, 1) * (truck ? 1.3 : 1), len = truck ? 0.55 : 0.32;
+    const src = ctx.createBufferSource(); src.buffer = this.white;
+    const f = ctx.createBiquadFilter(), g = ctx.createGain();
+    f.type = 'bandpass'; f.Q.value = 0.7;
+    f.frequency.setValueAtTime(500 + 900 * k, t); f.frequency.exponentialRampToValueAtTime(220, t + len);
+    g.gain.setValueAtTime(0.001, t); g.gain.exponentialRampToValueAtTime(0.4 * k, t + 0.07); g.gain.exponentialRampToValueAtTime(0.001, t + len);
+    src.connect(f); f.connect(g); g.connect(this.master); src.start(t); src.stop(t + len + 0.05);
+  }
+
   update(dt, speed, throttle, air, tunnel = false) {
     const { gears, idle, redline } = this.spec, top = gears.length - 1;
     const frac = (g) => speed / gears[g];
@@ -133,8 +145,10 @@ export class EngineAudio {
     const t = this.ctx.currentTime;
     this.engineGain.gain.setTargetAtTime(0.42 + throttle * 0.28, t, 0.05);
     this.wet.gain.setTargetAtTime(tunnel ? 0.42 : 0.02, t, 0.12);
-    const wv = clamp(speed / 80, 0, 1);
-    this.windGain.gain.setTargetAtTime(wv * wv * (tunnel ? 0.35 : 0.55), t, 0.1);
+    // Fahrtwind: schon ab Landstrassentempo deutlich, mit Boeen am Helm
+    const wv = clamp(speed / 70, 0, 1);
+    this.gust = (this.gust || 0) + (Math.random() * 2 - 1 - (this.gust || 0)) * Math.min(1, dt * 7);
+    this.windGain.gain.setTargetAtTime(wv ** 1.5 * (tunnel ? 0.55 : 0.8) * (1 + 0.5 * this.gust), t, 0.08);
     this.bp.frequency.setTargetAtTime(300 + wv * 1400, t, 0.1);
   }
 }

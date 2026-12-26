@@ -69,9 +69,11 @@ export class Traffic {
     for (const m of this.meshes) { m.frustumCulled = false; m.count = 0; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); world.scene.add(m); }
     this.spawnTimer = 0;
     this.hitCooldown = 0;
+    this.passes = [];
     this._m = new THREE.Matrix4(); this._q = new THREE.Quaternion(); this._e = new THREE.Euler(); this._p = new THREE.Vector3(); this._s = new THREE.Vector3(1, 1, 1);
   }
 
+  // Autos, an denen man gerade vorbeifaehrt: [{ rel }]
   clear() { this.cars.length = 0; }
 
   _spawn(bike) {
@@ -93,7 +95,7 @@ export class Traffic {
       if (dx * dx + dz * dz < 200 * 200) continue;
       const lane = truck ? 0 : Math.floor(Math.random() * road.lanes);
       if (this.cars.some((c) => c.road === road && c.lane === lane && Math.abs(c.s - s) < 60)) continue;
-      const desired = truck ? 22 + Math.random() * 3 : 27 + lane * 4 + Math.random() * 10;
+      const desired = truck ? 22.2 + Math.random() * 2 : 24.5 + Math.min(lane, 2) * 4.2 + Math.random() * 4.8; // LKW 80-87, PKW rechts 88-105, links bis 136 km/h
       const col = new THREE.Color(truck ? [0xffffff, 0xdfe6ee, 0xe9dcc0, 0x9ab0c8][Math.floor(Math.random() * 4)] : CAR_COLORS[Math.floor(Math.random() * CAR_COLORS.length)]);
       this.cars.push({ col, road, s, i: nr.i, lane, speed: desired, desired, truck, kind: Math.floor(Math.random() * 3), half: truck ? 7.4 : 2.3, hw: truck ? 1.3 : 0.95, x: 0, y: 0, z: 0, yaw: 0 });
       return;
@@ -121,6 +123,7 @@ export class Traffic {
     this.hitCooldown = Math.max(0, this.hitCooldown - dt);
     const net = this.world.network;
     let hit = null;
+    this.passes.length = 0;
     const bf = bike.forward;
     for (let k = this.cars.length - 1; k >= 0; k--) {
       const c = this.cars[k];
@@ -150,6 +153,11 @@ export class Traffic {
       c.x = p.x; c.y = p.y; c.z = p.z; c.yaw = Math.atan2(-p.tx, -p.tz); c.grade = net.gradeAt(r, c.i, t);
       const dx = c.x - bike.pos.x, dz = c.z - bike.pos.z;
       if (!ok || dx * dx + dz * dz > 2400 * 2400) { this.cars.splice(k, 1); continue; }
+      if (dx * dx + dz * dz < 400) {
+        const al = dx * bf.x + dz * bf.z, rel = Math.abs(bike.speed - c.speed * Math.cos(c.yaw - bike.yaw));
+        if (c.al > 0 !== al > 0 && c.al !== undefined && rel > 6 && Math.abs(c.y - bike.pos.y) < 3) this.passes.push({ rel, truck: c.truck });
+        c.al = al;
+      } else c.al = undefined;
       // Kollision
       if (this.hitCooldown <= 0 && Math.abs(c.y - bike.pos.y) < 2.5) {
         const fx = -Math.sin(c.yaw), fz = -Math.cos(c.yaw);

@@ -66,7 +66,7 @@ void main(){ float r = length(vUv - 0.5) * 2.0; float inner = mix(1.3, 0.45, uS)
       const m = document.getElementById('msg'); if (m) m.style.opacity = 0;
     }
     // Vignette
-    const target = s.vignette * Math.min(1, Math.abs(s.yawRate) * 2.2 + Math.max(0, s.accel) * 0.02);
+    const target = s.vignette * Math.min(1, Math.abs(s.yawRate) * 2.2);
     this.vig += (target - this.vig) * Math.min(1, dt * 6);
     this.vignette.material.uniforms.uS.value = this.vig;
     this.vignette.visible = s.xr && this.vig > 0.01;

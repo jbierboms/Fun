@@ -40,7 +40,7 @@ Fahrleistung, Schräglagengrenze, Getriebe und Klang stehen in `src/specs.js`.
 |---|---|
 | Desktop | W/↑ Gas, S/↓ Bremse, A/D Lenken, C Kamera, R zurück auf die Straße, P Pause, M Ton |
 | Gamepad | RT Gas, LT Bremse, linker Stick lenken |
-| VR-Lenker | Beide Griff-Tasten halten. Die Hände sind dann der Lenker, mit Countersteering wie beim echten Motorrad: rechten Griff nach vorne drücken → Schräglage rechts → Rechtskurve. Rechte Hand nach hinten drehen = Gas (oder rechter Trigger), linker Trigger = Bremse |
+| VR-Lenker | Beide Griff-Tasten halten. Unter ca. 25 km/h wie Fahrrad: Lenker nach rechts drehen → Rechtskurve. Schneller mit Gegenlenken: rechten Griff nach vorne drücken → Schräglage rechts → Rechtskurve, Druck halten hält die Schräglage. Gewechselt wird bei geradem Lenker. Rechte Hand nach hinten drehen = Gas (oder rechter Trigger), linker Trigger = Bremse |
 | VR-Stick | Linker Stick lenken, rechter Trigger Gas, linker Trigger Bremse |
 | VR-Tasten | A/X Ansicht zentrieren, B zurück/Neustart, Y Pause |
 
@@ -51,6 +51,7 @@ Fahrleistung, Schräglagengrenze, Getriebe und Klang stehen in `src/specs.js`.
 - **Gelände:** Terrarium-Höhenkacheln (AWS Open Data). Low-Poly-Kacheln, entlang der Straßen eingeschnitten bzw. aufgeschüttet. Dazu prozedurale Felder, Wälder und Windräder.
 - **Physik:** Einspurmodell (`src/dynamics.js`): Schräglage als inverses Pendel, Querbeschleunigung aus Lenkwinkel und Tempo, Selbstlenkung des Vorderrads (richtet sich auf), Countersteering, max. ~54° Schräglage, Leitplanken mit Lücken an Auffahrten, Offroad-Bremse.
 - **Look:** `src/style.js` berechnet den Dunst für Himmel, Berge und Nebel mit derselben Funktion (glüht zur Sonne hin). Echte Schatten im Bereich um den Fahrer, eingebackene Verdeckung in den Modellen, Felder mit Saatreihen im Shader. Kein Post-Processing. Tageszeit-Farben in `src/sky.js`. Die Option **Grafik** regelt Schatten und Detailgrad.
+- **Tempogefühl:** Asphaltstruktur mit Quernähten, Staubfäden im Fahrtwind (`src/speedfx.js`), Windstöße beim Überholen, leichtes Vibrieren in den Controllern.
 - **Komfort:** horizontstabile Kamera, optionale Tunnel-Vignette bei Drehungen, Recenter.
 
 Kartendaten © OpenStreetMap-Mitwirkende (ODbL).
