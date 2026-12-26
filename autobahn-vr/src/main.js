@@ -388,7 +388,7 @@ async function start() {
     // Kamera-Rig folgt dem Motorrad
     rig.position.copy(bike.pos);
     const tilt = xr ? (settings.tilt ? 0.6 : 0) : camMode === 'cockpit' ? 0.55 : 0.25;
-    rig.rotation.set(bike.pitch * (xr ? 0.5 : 0.8), bike.yaw, -bike.lean * tilt, 'YXZ');
+    rig.rotation.set(bike.pitch, bike.yaw, -bike.lean * tilt, 'YXZ');
     model.userData.rider.visible = camMode === 'chase' && !xr;
     if (xr) {
       if (needRecenter) {

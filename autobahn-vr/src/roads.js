@@ -1,6 +1,7 @@
 // Strassennetz: OSM-Ways -> geglaettete, befahrbare Fahrbahnen mit Hoehen, Leitplanken, Bruecken, Tunneln.
 import * as THREE from 'three';
 import { segProject, lerp } from './util.js';
+import { solveHeights } from './grade.js';
 
 const STEP = 6; // Meter zwischen Stuetzpunkten
 const CELL = 32;
@@ -157,7 +158,6 @@ export class Road {
       minZ = Math.min(minZ, this.z[i]); maxZ = Math.max(maxZ, this.z[i]);
     }
     this.bbox = { minX, maxX, minZ, maxZ };
-    this.lift = 0;
   }
 
   // Lateraler Versatz (rechts +) einer Fahrspur-Mitte. lane 0 = ganz rechts.
@@ -174,7 +174,6 @@ export class RoadNetwork {
     this.roads = [];
     this.byId = new Map();
     this.grid = new Map();
-    this.anchors = new Map(); // nodeId -> {h, used}
     this.nodePos = new Map();
     this.nodeOcc = new Map(); // nodeId -> [{road,k}]
     this.adj = new Map(); // nodeId -> [{to,w,road,ka,kb}]
@@ -216,24 +215,45 @@ export class RoadNetwork {
   }
 
   // Fahrbahnoberflaeche unter (x,z). y = aktuelle Hoehe (zur Wahl bei Bruecken).
-  surface(x, z, y = null, margin = 0.15) {
-    let best = null, bestScore = Infinity;
+  // prefer = Strasse, auf der man schon faehrt (verhindert Hin- und Herspringen).
+  surface(x, z, y = null, margin = 0.15, prefer = null) {
+    // Je Strasse genau ein Segment: das, auf dem man in Laengsrichtung wirklich steht.
+    // (Nachbarsegmente klemmen auf ihren Endpunkt und wuerden am Hang Treppenstufen liefern.)
+    const cand = [];
     this.forEachSeg(x, z, 14, (road, i) => {
       if (!road.y) return;
       const p = this._proj(road, i, x, z);
-      if (Math.abs(p.lat) > road.hw + margin) return;
-      // Segmentenden: nur akzeptieren wenn wirklich drauf
       if (p.d2 > (road.hw + margin) ** 2) return;
-      const h = lerp(road.y[i], road.y[i + 1], p.t);
-      let score;
-      if (y == null) score = -h;
-      else {
-        const dh = h - y;
-        score = dh > 1.6 ? 1000 + dh : Math.abs(dh);
-      }
-      if (score < bestScore) { bestScore = score; best = { road, i, t: p.t, lat: p.lat, h }; }
+      const over = Math.max(0, p.d2 - p.lat * p.lat); // Ueberstand ueber das Segmentende
+      let c = null;
+      for (const q of cand) if (q.road === road) { c = q; break; }
+      if (!c) cand.push((c = { road, i: 0, t: 0, lat: 0, h: 0, over: Infinity, d2: Infinity }));
+      if (over > c.over + 1e-4 || (over > c.over - 1e-4 && p.d2 >= c.d2)) return;
+      c.i = i; c.t = p.t; c.lat = p.lat; c.over = over; c.d2 = p.d2;
+      c.h = lerp(road.y[i], road.y[i + 1], p.t);
     });
+    let best = null, bestScore = Infinity;
+    for (const c of cand) {
+      let score;
+      if (y == null) score = -c.h;
+      else {
+        const dh = c.h - y;
+        score = dh > 1.6 ? 1000 + dh : Math.abs(dh);
+        if (c.over > 0.01) score += 0.5 + Math.sqrt(c.over); // steht schon hinter dem Strassenende
+        else if (c.road === prefer) score -= 0.3;
+      }
+      if (score < bestScore) { bestScore = score; best = c; }
+    }
     return best;
+  }
+
+  // Laengsneigung dy/ds (stetig ueber die Stuetzpunkte).
+  gradeAt(road, i, t) {
+    const g = (k) => {
+      const a = Math.max(0, k - 1), b = Math.min(road.n - 1, k + 1);
+      return (road.y[b] - road.y[a]) / Math.max(0.01, road.s[b] - road.s[a]);
+    };
+    return lerp(g(i), g(i + 1), t);
   }
 
   nearest(x, z, maxDist = 200, filter = null, y = null) {
@@ -261,9 +281,13 @@ export class RoadNetwork {
   carve(x, z, h) {
     let bw = 0, bt = h, bd = Infinity, cap = Infinity;
     this.forEachSeg(x, z, 44, (road, i) => {
-      if (!road.y || road.bridge || road.tunnel) return;
+      if (!road.y || road.tunnel) return;
       const p = this._proj(road, i, x, z);
       const d = Math.sqrt(p.d2);
+      if (road.bridge) { // Gelaende nie durch die Brueckenplatte
+        if (d < road.hw + 12) cap = Math.min(cap, lerp(road.y[i], road.y[i + 1], p.t) - 0.9);
+        return;
+      }
       // Gelaende-Dreiecke (16 m Raster) duerfen nie ueber eine Fahrbahn ragen
       if (d < road.hw + 22) cap = Math.min(cap, lerp(road.y[i], road.y[i + 1], p.t) - 0.35);
       const inner = road.hw + 2.0, outer = inner + 30;
@@ -275,71 +299,6 @@ export class RoadNetwork {
       }
     });
     return { h: Math.min(lerp(h, bt, bw), cap), w: bw };
-  }
-
-  // Gibt die Hoehe des Strassenkoerpers inkl. Boeschung zurueck (fuer Offroad).
-  _anchorBase(id) {
-    const p = this.nodePos.get(id);
-    const rh = this.world.rawHeight;
-    let s = rh(p.x, p.z) * 2, n = 2;
-    for (let a = 0; a < 6; a++) {
-      s += rh(p.x + Math.cos(a) * 30, p.z + Math.sin(a) * 30); n++;
-    }
-    return s / n;
-  }
-
-  _anchor(id, lift = 0) {
-    let a = this.anchors.get(id);
-    if (a) { a.used = true; return a.h; }
-    let h = null;
-    for (const o of this.nodeOcc.get(id) || []) {
-      const r = o.road;
-      if (r.y && o.k > 0 && o.k < r.nodes.length - 1) { h = r.y[r.origDense[o.k]]; break; }
-    }
-    if (h == null) h = this._anchorBase(id) + lift;
-    this.anchors.set(id, { h, used: true });
-    return h;
-  }
-
-  _computeHeights(road) {
-    const n = road.n;
-    const y = new Float32Array(n);
-    const hA = this._anchor(road.nodes[0], road.lift);
-    const hB = this._anchor(road.nodes[road.nodes.length - 1], road.lift);
-    const L = road.length || 1;
-    if (road.bridge || road.tunnel) {
-      for (let i = 0; i < n; i++) y[i] = lerp(hA, hB, road.s[i] / L);
-    } else {
-      const e = new Float32Array(n);
-      for (let i = 0; i < n; i++) e[i] = this.world.rawHeight(road.x[i], road.z[i]);
-      const W = 7;
-      const pre = new Float64Array(n + 1);
-      for (let i = 0; i < n; i++) pre[i + 1] = pre[i] + e[i];
-      const sm = new Float32Array(n);
-      for (let i = 0; i < n; i++) {
-        const a = Math.max(0, i - W), b = Math.min(n - 1, i + W);
-        sm[i] = (pre[b + 1] - pre[a]) / (b - a + 1);
-      }
-      const d0 = hA - sm[0], d1 = hB - sm[n - 1];
-      for (let i = 0; i < n; i++) y[i] = sm[i] + lerp(d0, d1, road.s[i] / L);
-    }
-    road.y = y;
-  }
-
-  _bridgeLift(road) {
-    // Kreuzt die Bruecke eine andere (nicht-Bruecken-)Strasse? Dann anheben.
-    let hit = false;
-    const endGuard = 30;
-    for (let i = 0; i < road.n && !hit; i += 2) {
-      if (road.s[i] < endGuard || road.length - road.s[i] < endGuard) continue;
-      this.forEachSeg(road.x[i], road.z[i], 12, (o, j) => {
-        if (hit || o === road || o.bridge) return;
-        if (o.nodes.some((id) => id === road.nodes[0] || id === road.nodes[road.nodes.length - 1])) return;
-        const p = this._proj(o, j, road.x[i], road.z[i]);
-        if (p.d2 < (o.hw + 1) ** 2) hit = true;
-      });
-    }
-    return hit ? 6.5 * Math.max(1, road.layer) : 0;
   }
 
   _computeGuards(road) {
@@ -402,19 +361,7 @@ export class RoadNetwork {
     }
     if (!fresh.length) return null;
     for (const r of fresh) this._index(r);
-    for (const r of fresh) if (r.bridge) r.lift = this._bridgeLift(r);
-    // Bruecken-Anker zuerst setzen (mit Anhebung)
-    for (const r of fresh) {
-      if (!r.bridge || !r.lift) continue;
-      for (const id of [r.nodes[0], r.nodes[r.nodes.length - 1]]) {
-        const a = this.anchors.get(id);
-        if (!a) this.anchors.set(id, { h: this._anchorBase(id) + r.lift, used: false });
-        else if (!a.used) a.h = Math.max(a.h, this._anchorBase(id) + r.lift);
-      }
-    }
-    const order = { motorway: 1, trunk: 2, link: 3 };
-    fresh.sort((a, b) => (b.bridge - a.bridge) || (b.tunnel - a.tunnel) || (order[a.kind] - order[b.kind]));
-    for (const r of fresh) this._computeHeights(r);
+    solveHeights(this, fresh);
     for (const r of fresh) this._computeGuards(r);
     this._buildMeshes(fresh);
 

@@ -227,6 +227,8 @@ export function buildBikeModel(livery = 'rot', { ghost = false } = {}) {
   return g;
 }
 
+const SUSP = 9; // Eigenfrequenz der Federung (rad/s)
+
 export class Bike {
   constructor(world, model) {
     this.world = world;
@@ -237,6 +239,7 @@ export class Bike {
     this.lean = 0;
     this.pitch = 0;
     this.vy = 0;
+    this.grade = 0;
     this.air = false;
     this.surf = null;
     this.offroad = false;
@@ -255,13 +258,13 @@ export class Bike {
   placeAt(x, y, z, yaw) {
     this.pos.set(x, y, z);
     this.yaw = yaw;
-    this.speed = 0; this.lean = 0; this.vy = 0; this.air = false;
+    this.speed = 0; this.lean = 0; this.vy = 0; this.air = false; this.grade = 0; this.pitch = 0;
     this.ls = { lean: 0, rate: 0, delta: 0, yawRate: 0 };
     this.surf = this.world.network.surface(x, z, y + 0.5);
   }
 
   _ground(x, z, y) {
-    const s = this.world.network.surface(x, z, y);
+    const s = this.world.network.surface(x, z, y, 0.15, this.surf?.road);
     if (s) return { h: s.h, surf: s };
     return { h: this.world.terrain.ground(x, z).h, surf: null };
   }
@@ -357,31 +360,41 @@ export class Bike {
     this.surf = g.surf;
     this.offroad = !g.surf;
     const gh = g.h;
-    if (!this.air) {
-      if (gh < py - 0.8 && v > 8) {
-        this.air = true;
-        this.vy = this._lastVy || 0;
-      } else {
-        this.pos.y = gh;
-        this._lastVy = clamp((gh - py) / Math.max(dt, 1e-3), -30, 30);
-      }
+
+    // Steigung in Fahrtrichtung
+    let grade;
+    if (g.surf) {
+      const r = g.surf.road, i = g.surf.i;
+      grade = net.gradeAt(r, i, g.surf.t) * (fx * r.tx[i] + fz * r.tz[i]);
+    } else {
+      const f = this._ground(nx + fx * 4, nz + fz * 4, py + 0.5).h;
+      const b = this._ground(nx - fx * 4, nz - fz * 4, py + 0.5).h;
+      grade = clamp((f - b) / 8, -0.5, 0.5);
     }
-    if (this.air) {
+    this.grade = damp(this.grade, grade, g.surf ? 14 : 6, dt);
+
+    // Federung: kritisch gedaempft, mit der Steigung vorgesteuert (kein Nachhinken am Hang)
+    if (!this.air && gh < py - 1.2 && v > 8) this.air = true;
+    if (!this.air) {
+      const w = SUSP, vg = v * this.grade;
+      const e = py + vg * dt - gh, ev = this.vy - vg;
+      const k = Math.exp(-w * dt), c = ev + w * e;
+      const e1 = clamp((e + c * dt) * k, -0.3, 1.2);
+      this.pos.y = gh + e1;
+      this.vy = vg + (ev - w * c * dt) * k;
+    } else {
       this.vy -= G * dt;
       this.pos.y += this.vy * dt;
       if (this.pos.y <= gh) {
         this.pos.y = gh;
         if (this.vy < -7) this.events.push('land');
         this.air = false;
-        this.vy = 0;
+        this.vy *= 0.2;
       }
     }
 
-    // Nickwinkel aus Gelaende
-    const hf = this._ground(this.pos.x + fx * 1.5, this.pos.z + fz * 1.5, this.pos.y + 0.5).h;
-    const hb = this._ground(this.pos.x - fx * 1.5, this.pos.z - fz * 1.5, this.pos.y + 0.5).h;
-    const tp = this.air ? this.pitch : clamp(Math.atan2(hf - hb, 3), -0.35, 0.35);
-    this.pitch = damp(this.pitch, tp, 8, dt);
+    // Nickwinkel
+    if (!this.air) this.pitch = damp(this.pitch, clamp(Math.atan(this.grade), -0.35, 0.35), 6, dt);
     this.shake = Math.max(0, this.shake - dt);
 
     // Modell
