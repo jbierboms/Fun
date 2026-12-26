@@ -22,6 +22,19 @@ Dann <http://localhost:8080> öffnen. Für VR muss die Seite über **HTTPS** ode
 - **Freie Fahrt:** Startort wählen (Liste, Suche oder Koordinaten). Die Karte lädt während der Fahrt in 0,1°-Kacheln nach.
 - **Zeitrennen:** Feste Strecken mit Checkpoints, Countdown, Zwischenzeiten, Bestzeit und Ghost. Die Daten liegen in `localStorage`.
 
+## Rennstrecken
+Zwei eingebaute, fiktive Rundkurse (`src/circuits.js`, funktionieren ohne Kartendaten): **Eifelring** (5,0 km, hügelig) und **Stadionkurs** (3,0 km, schnell mit Haarnadel). Im Zeitrennen über 3 Runden mit Rundenzeiten und Ghost, oder über „Freie Fahrt“ zum Üben.
+
+## Motorräder
+| Modell | Motor | Instrumente |
+|---|---|---|
+| Superbike | Vierzylinder, Crossplane | TFT mit Schaltblitz |
+| Streetfighter | Dreizylinder | analoger Drehzahlmesser + LCD |
+| Café Racer | Paralleltwin 270° | zwei analoge Rundinstrumente |
+| Cruiser | V2 45° | großer analoger Tacho, kleiner Drehzahlmesser |
+
+Fahrleistung, Schräglagengrenze, Getriebe und Klang stehen in `src/specs.js`.
+
 ## Steuerung
 | | |
 |---|---|
@@ -33,7 +46,8 @@ Dann <http://localhost:8080> öffnen. Für VR muss die Seite über **HTTPS** ode
 
 ## Technik
 - three.js (über CDN-Importmap), WebXR, kein Build.
-- **Straßen:** Overpass-API (`motorway`, `trunk` und deren `_link`s), Antworten im Browser-Cache. Die Ways werden geglättet, abgetastet und in der Höhe ans Gelände angepasst. Brücken und Tunnel sind linear interpoliert. Brücken über anderen Autobahnen werden angehoben.
+- **Straßen:** Overpass-API (`motorway`, `trunk` und deren `_link`s), Antworten im Browser-Cache. Die Höhen berechnet `src/grade.js` für das ganze Netz auf einmal als Glättungsspline über Way-Grenzen hinweg; Brücken und Tunnel spannen sich zwischen ihren Enden, Kreuzungen bekommen lichte Höhe.
+- **Motorsound:** Synthese im AudioWorklet (`src/engine-dsp.js`): Zündimpulse je Zylinder laufen durch Krümmer- und Endrohr-Laufzeitleitungen, dazu Ansauggeräusch, Schubknallen, Schaltunterbrechung und Tunnelhall.
 - **Gelände:** Terrarium-Höhenkacheln (AWS Open Data). Low-Poly-Kacheln, entlang der Straßen eingeschnitten bzw. aufgeschüttet. Dazu prozedurale Felder, Wälder und Windräder.
 - **Physik:** Einspurmodell (`src/dynamics.js`): Schräglage als inverses Pendel, Querbeschleunigung aus Lenkwinkel und Tempo, Selbstlenkung des Vorderrads (richtet sich auf), Countersteering, max. ~54° Schräglage, Leitplanken mit Lücken an Auffahrten, Offroad-Bremse.
 - **Komfort:** horizontstabile Kamera, optionale Tunnel-Vignette bei Drehungen, Recenter.

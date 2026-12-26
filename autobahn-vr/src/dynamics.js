@@ -16,7 +16,7 @@ const SELF = 0.18; // Ueberschuss der Selbstlenkung -> richtet sich ohne Eingabe
 const RIDER = 5.5; // max. Querbeschleunigung durch Lenkimpuls (m/s^2)
 const V_MIN = 4; // darunter "unsichtbare Balance"
 
-export function stepLean(st, v, u, dt) {
+export function stepLean(st, v, u, dt, maxLean = MAX_LEAN) {
   // st: {lean, rate}; u: Lenkereingabe -1..1 (rechts +)
   const ve = Math.max(v, V_MIN);
   const n = Math.max(1, Math.ceil(dt / (1 / 240)));
@@ -30,8 +30,8 @@ export function stepLean(st, v, u, dt) {
     const acc = (G * Math.sin(st.lean) - aLat * Math.cos(st.lean)) / H - DAMP * st.rate;
     st.rate += acc * h;
     st.lean += st.rate * h;
-    if (Math.abs(st.lean) > MAX_LEAN) {
-      st.lean = Math.sign(st.lean) * MAX_LEAN;
+    if (Math.abs(st.lean) > maxLean) {
+      st.lean = Math.sign(st.lean) * maxLean;
       if (st.lean * st.rate > 0) st.rate = 0;
       hit = true;
     }

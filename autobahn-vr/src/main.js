@@ -6,13 +6,16 @@ import { fetchWays, tileKey, tileBBox, TILE, searchPlace } from './osm.js';
 import { RoadNetwork, makeRoadMaterial } from './roads.js';
 import { Terrain } from './terrain.js';
 import { Sky, PALETTES } from './sky.js';
-import { Bike, buildBikeModel, EYE, LIVERIES } from './bike.js';
+import { Bike } from './bike.js';
+import { buildBikeModel, LIVERIES } from './bikemodels.js';
+import { SPECS } from './specs.js';
 import { Input } from './input.js';
 import { EngineAudio } from './audio.js';
 import { Hud } from './hud.js';
 import { Scenery } from './scenery.js';
 import { Traffic } from './traffic.js';
 import { Race, buildRoute, bestTime } from './race.js';
+import { circuitSource, buildDecor } from './circuits.js';
 import { PLACES, TRACKS } from './tracks.js';
 import { formatTime } from './util.js';
 
@@ -21,7 +24,7 @@ const params = new URLSearchParams(location.search);
 
 // ---------- Einstellungen ----------
 const SETTINGS_KEY = 'avr-settings';
-const defaults = { mode: 'free', place: 'fra', track: 'avus', palette: 'abend', traffic: true, vignette: 0.6, tilt: false, sens: 1, livery: 'rot', custom: null };
+const defaults = { mode: 'free', place: 'fra', track: 'avus', palette: 'abend', traffic: true, vignette: 0.6, tilt: false, sens: 1, livery: 'rot', bike: 'sport', custom: null };
 let settings = { ...defaults };
 try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}')); } catch { /* egal */ }
 const save = () => localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
@@ -64,6 +67,11 @@ function setupMenu() {
   const liv = $('livery');
   for (const [k, l] of Object.entries(LIVERIES)) liv.add(new Option(l.label, k));
   liv.value = settings.livery;
+  const bk = $('bike');
+  for (const [k, b] of Object.entries(SPECS)) bk.add(new Option(b.label, k));
+  bk.value = SPECS[settings.bike] ? settings.bike : 'sport';
+  const bkOut = () => { $('bikedesc').textContent = SPECS[bk.value].desc; };
+  bk.onchange = bkOut; bkOut();
   $('traffic').checked = settings.traffic;
   $('tilt').checked = settings.tilt;
   $('vignette').value = String(settings.vignette);
@@ -109,6 +117,7 @@ function setupMenu() {
     settings.place = placeSel.value;
     settings.palette = pal.value;
     settings.livery = $('livery').value;
+    settings.bike = $('bike').value;
     settings.traffic = $('traffic').checked;
     settings.tilt = $('tilt').checked;
     settings.vignette = parseFloat($('vignette').value);
@@ -133,12 +142,12 @@ async function start() {
   let origin, track = null, mock = params.has('mock');
   if (settings.mode === 'race') {
     track = TRACKS.find((t) => t.id === settings.track) || TRACKS[0];
-    origin = { lat: track.start[0], lon: track.start[1] };
-    mock = mock || !!track.mock;
+    if (track.circuit) { mock = circuitSource(track.circuit); origin = mock.origin; }
+    else { origin = { lat: track.start[0], lon: track.start[1] }; mock = mock || !!track.mock; }
   } else {
     const p = settings.place === 'custom' && settings.custom ? settings.custom : PLACES.find((x) => x.id === settings.place) || PLACES[0];
-    origin = { lat: p.lat, lon: p.lon };
-    mock = mock || !!p.mock;
+    if (p.circuit) { mock = circuitSource(p.circuit); origin = mock.origin; }
+    else { origin = { lat: p.lat, lon: p.lon }; mock = mock || !!p.mock; }
   }
 
   // Renderer / Szene
@@ -251,7 +260,9 @@ async function start() {
   };
 
   // Motorrad
-  const model = buildBikeModel(settings.livery);
+  const model = buildBikeModel(settings.livery, { type: settings.bike });
+  const spec = SPECS[model.userData.type];
+  const EYE = new THREE.Vector3(...spec.eye);
   scene.add(model);
   const bike = new Bike(world, model);
   const head = new THREE.SpotLight(0xfff1d6, pal.headlight, 160, 0.45, 0.5, 1.2);
@@ -262,12 +273,15 @@ async function start() {
 
   const input = new Input(renderer, offset);
   input.sensitivity = settings.sens;
-  const audio = new EngineAudio();
-  const hud = new Hud(model, rig, camera);
-  const traffic = new Traffic(world, { enabled: settings.traffic });
+  const audio = new EngineAudio(spec);
+  const hud = new Hud(model, rig, camera, spec, { night: settings.palette === 'nacht' });
+  const traffic = new Traffic(world, { enabled: settings.traffic && !mock.elements });
 
   let race = null;
-  if (track) {
+  if (track?.circuit) {
+    await loadTile(tileKey(origin.lat, origin.lon));
+    race = new Race(world, track, buildRoute(world, track), { hud, audio, bike });
+  } else if (track) {
     const lat0 = Math.min(track.start[0], track.end[0]) - 0.03, lat1 = Math.max(track.start[0], track.end[0]) + 0.03;
     const lon0 = Math.min(track.start[1], track.end[1]) - 0.03, lon1 = Math.max(track.start[1], track.end[1]) + 0.03;
     const keys = [];
@@ -289,6 +303,8 @@ async function start() {
       bike.placeAt(0, world.terrain.ground(0, 0).h, 0, 0);
     }
   }
+
+  if (mock.elements) buildDecor(world, mock);
 
   // Gelaende vorbauen
   status('Baue Landschaft …');
@@ -343,7 +359,7 @@ async function start() {
   let muted = false;
   let tileCheck = 0;
   let lastSpeed = 0;
-  let accel = 0;
+  let accel = 0, trip = 0;
   const clock = new THREE.Clock();
   const tmpV = new THREE.Vector3(), tmpQ = new THREE.Quaternion(), tmpE = new THREE.Euler();
 
@@ -381,6 +397,7 @@ async function start() {
       scenery.update(dt, bike.pos);
       accel = damp(accel, (bike.speed - lastSpeed) / Math.max(dt, 1e-3), 4, dt);
       lastSpeed = bike.speed;
+      trip += (bike.speed * dt) / 1000;
       // leichte Motor-Vibration im Griff
       if (xr && inp.throttle > 0.6 && Math.random() < 0.05) input.pulse('right', 0.08 + inp.throttle * 0.08, 30);
     }
@@ -435,12 +452,12 @@ async function start() {
     }
     world.terrain.update(bike.pos.x, bike.pos.z, xr ? 1 : 2);
 
-    audio.update(dt, bike.speed, paused ? 0 : inp.throttle, bike.air);
+    audio.update(dt, bike.speed, paused ? 0 : inp.throttle, bike.air, !!bike.surf?.road.tunnel);
     const road = bike.surf?.road;
     hud.update(dt, {
       kmh: bike.kmh, gear: bike.speed < 0.5 && inp.throttle < 0.05 ? 'N' : String(audio.gear), rpm: audio.rpm,
       road: road ? (road.displayRef + (road.kind === 'link' && road.tags.destination ? ' → ' + road.tags.destination.split(';')[0] : '')).trim() : '',
-      offroad: bike.offroad, lean: bike.lean, yawRate: bike.yawRate, accel, xr, vignette: settings.vignette,
+      headlight: pal.headlight > 0, trip, offroad: bike.offroad, lean: bike.lean, yawRate: bike.yawRate, accel, xr, vignette: settings.vignette,
       ...(race ? race.status() : { raceTime: null }),
     });
     renderer.render(scene, camera);
@@ -448,7 +465,7 @@ async function start() {
 }
 
 function spawnNear(world, x, z, bike) {
-  const nr = world.network.nearest(x, z, 6000, (r) => r.kind === 'motorway') || world.network.nearest(x, z, 6000);
+  const nr = world.network.nearest(x, z, 6000, (r) => r.kind === 'motorway' || r.kind === 'raceway') || world.network.nearest(x, z, 6000);
   if (!nr) return false;
   const r = nr.road;
   const i = Math.min(nr.i, r.n - 2);

@@ -1,44 +1,60 @@
-// Synthetischer Motorsound + Fahrtwind (WebAudio, keine Dateien).
-import { clamp } from './util.js';
-
-const GEARS = [0, 22, 36, 49, 61, 72, 84]; // Endgeschwindigkeit je Gang (m/s)
-const IDLE = 1300, REDLINE = 12500;
+// Motorsound (AudioWorklet, siehe engine-dsp.js), Fahrtwind, Reifen, Effekte. Keine Audiodateien.
+import { clamp, lerp } from './util.js';
+import { EngineDSP } from './engine-dsp.js';
+import { SPECS } from './specs.js';
 
 export class EngineAudio {
-  constructor() {
+  constructor(spec = SPECS.sport) {
+    this.spec = spec;
     this.ctx = null;
     this.gear = 1;
-    this.rpm = IDLE;
+    this.rpm = spec.idle;
+    this.shiftT = 0; // Restzeit Schaltvorgang
+    this.cut = 0;
+    this.p = { rpm: spec.idle, load: 0, cut: 0 };
     this.muted = false;
+  }
+
+  async _engine(ctx) {
+    const cfg = { ...this.spec.sound, idle: this.spec.idle, redline: this.spec.redline };
+    try {
+      await ctx.audioWorklet.addModule(new URL('./engine-dsp.js', import.meta.url));
+      this.node = new AudioWorkletNode(ctx, 'engine-dsp', { numberOfInputs: 0, outputChannelCount: [1], processorOptions: cfg });
+    } catch (e) {
+      console.warn('AudioWorklet nicht verfuegbar, nutze ScriptProcessor', e);
+      const dsp = new EngineDSP(ctx.sampleRate, cfg);
+      this.node = ctx.createScriptProcessor(1024, 0, 1);
+      this.node.onaudioprocess = (ev) => dsp.process(ev.outputBuffer.getChannelData(0), this.p);
+    }
+    this.node.connect(this.engineGain);
   }
 
   start() {
     if (this.ctx) { this.ctx.resume(); return; }
     const ctx = (this.ctx = new (window.AudioContext || window.webkitAudioContext)());
     const master = (this.master = ctx.createGain());
-    master.gain.value = 0.5;
-    master.connect(ctx.destination);
+    master.gain.value = this.muted ? 0 : 0.6;
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -14; comp.ratio.value = 3; comp.attack.value = 0.004; comp.release.value = 0.12;
+    master.connect(comp); comp.connect(ctx.destination);
 
-    // Motor: zwei Saegezaehne + Unterton durch Waveshaper und Tiefpass
-    this.o1 = ctx.createOscillator(); this.o1.type = 'sawtooth';
-    this.o2 = ctx.createOscillator(); this.o2.type = 'square';
-    this.o3 = ctx.createOscillator(); this.o3.type = 'sawtooth';
-    const g1 = ctx.createGain(); g1.gain.value = 0.35;
-    const g2 = ctx.createGain(); g2.gain.value = 0.18;
-    const g3 = ctx.createGain(); g3.gain.value = 0.2;
-    const shaper = ctx.createWaveShaper();
-    const curve = new Float32Array(1024);
-    for (let i = 0; i < 1024; i++) { const x = (i / 1023) * 2 - 1; curve[i] = Math.tanh(x * 2.5); }
-    shaper.curve = curve;
-    this.lp = ctx.createBiquadFilter(); this.lp.type = 'lowpass'; this.lp.Q.value = 4;
-    this.engineGain = ctx.createGain(); this.engineGain.gain.value = 0.3;
-    this.o1.connect(g1); this.o2.connect(g2); this.o3.connect(g3);
-    g1.connect(shaper); g2.connect(shaper); g3.connect(shaper);
-    shaper.connect(this.lp); this.lp.connect(this.engineGain); this.engineGain.connect(master);
-    // Leichte Unregelmaessigkeit (Zuendung)
-    this.lfo = ctx.createOscillator(); this.lfo.type = 'square';
-    const lfoG = ctx.createGain(); lfoG.gain.value = 0.08;
-    this.lfo.connect(lfoG); lfoG.connect(this.engineGain.gain);
+    this.engineGain = ctx.createGain(); this.engineGain.gain.value = 0.5;
+    this.engineGain.connect(master);
+    this._engine(ctx);
+
+    // Hall: im Tunnel kraeftig, sonst nur ein Hauch
+    const len = Math.floor(ctx.sampleRate * 1.6), ir = ctx.createBuffer(2, len, ctx.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = ir.getChannelData(ch); let lp = 0;
+      for (let i = 0; i < len; i++) {
+        const t = i / ctx.sampleRate;
+        lp += (Math.random() * 2 - 1 - lp) * (0.55 - 0.25 * Math.min(1, t));
+        d[i] = lp * Math.exp(-t * 3.6) * (t < 0.012 ? 0 : 1);
+      }
+    }
+    const conv = ctx.createConvolver(); conv.buffer = ir;
+    this.wet = ctx.createGain(); this.wet.gain.value = 0.02;
+    this.engineGain.connect(conv); conv.connect(this.wet); this.wet.connect(master);
 
     // Wind: Rauschen durch Bandpass
     const buf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
@@ -56,12 +72,12 @@ export class EngineAudio {
     for (let i = 0; i < w.length; i++) w[i] = Math.random() * 2 - 1;
     this.white = white;
 
-    for (const o of [this.o1, this.o2, this.o3, this.lfo, this.noise]) o.start();
+    this.noise.start();
   }
 
   setMuted(m) {
     this.muted = m;
-    if (this.master) this.master.gain.setTargetAtTime(m ? 0 : 0.5, this.ctx.currentTime, 0.05);
+    if (this.master) this.master.gain.setTargetAtTime(m ? 0 : 0.6, this.ctx.currentTime, 0.05);
   }
 
   burst(type) {
@@ -90,27 +106,35 @@ export class EngineAudio {
     src.start(t); src.stop(t + 1);
   }
 
-  update(dt, speed, throttle, air) {
-    // Automatikgetriebe
-    while (this.gear < 6 && speed > GEARS[this.gear] * 0.93) this.gear++;
-    while (this.gear > 1 && speed < GEARS[this.gear - 1] * 0.62) this.gear--;
-    const lo = this.gear === 1 ? 0 : GEARS[this.gear - 1] * 0.5;
-    const frac = clamp((speed - lo) / (GEARS[this.gear] - lo), 0, 1);
-    let target = IDLE + frac * (REDLINE - IDLE) * 0.92;
-    if (speed < 2) target = IDLE + throttle * 6000;
-    if (air) target += throttle * 2500;
-    this.rpm += (target - this.rpm) * Math.min(1, dt * 9);
+  update(dt, speed, throttle, air, tunnel = false) {
+    const { gears, idle, redline } = this.spec, top = gears.length - 1;
+    const frac = (g) => speed / gears[g];
+    this.shiftT = Math.max(0, this.shiftT - dt);
+    this.cut = Math.max(0, this.cut - dt);
+    this.hold = Math.max(0, (this.hold || 0) - dt);
+    // Automatik: bei Vollgas ausdrehen, beim Gleiten frueh hochschalten
+    if (!this.hold && !air) {
+      const up = lerp(0.52, 0.965, throttle), down = lerp(0.27, 0.5, throttle);
+      if (this.gear < top && frac(this.gear) > up) { this.gear++; this.cut = 0.075; this.shiftT = 0.12; this.hold = 0.45; }
+      else if (this.gear > 1 && frac(this.gear) < down && frac(this.gear - 1) < 0.93) { this.gear--; this.shiftT = 0.16; this.blip = 0.13; this.hold = 0.3; }
+    }
+    if (speed < 0.5) this.gear = 1;
+    // Im 1. Gang rutscht beim Anfahren die Kupplung
+    const slip = this.gear === 1 ? idle + throttle * (redline * 0.42 - idle) * clamp(1.4 - frac(1) * 2, 0, 1) : idle;
+    let target = Math.max(slip, frac(this.gear) * redline);
+    if (air) target += throttle * 0.2 * redline;
+    target = Math.min(target, redline * 1.01);
+    this.rpm += (target - this.rpm) * (1 - Math.exp(-dt * (this.shiftT > 0 ? 26 : 16)));
+    this.blip = Math.max(0, (this.blip || 0) - dt);
+
+    this.p = { rpm: this.rpm * (1 + (Math.random() - 0.5) * 0.004), load: this.blip > 0 ? 0.7 : throttle, cut: this.cut > 0 ? 1 : 0 };
     if (!this.ctx) return;
+    this.node?.port?.postMessage?.(this.p);
     const t = this.ctx.currentTime;
-    const f = this.rpm / 60; // Hz Kurbelwelle
-    this.o1.frequency.setTargetAtTime(f * 2, t, 0.03);
-    this.o2.frequency.setTargetAtTime(f, t, 0.03);
-    this.o3.frequency.setTargetAtTime(f * 4.01, t, 0.03);
-    this.lfo.frequency.setTargetAtTime(f / 2, t, 0.03);
-    this.lp.frequency.setTargetAtTime(400 + throttle * 2600 + this.rpm * 0.12, t, 0.05);
-    this.engineGain.gain.setTargetAtTime(0.18 + throttle * 0.22, t, 0.05);
+    this.engineGain.gain.setTargetAtTime(0.42 + throttle * 0.28, t, 0.05);
+    this.wet.gain.setTargetAtTime(tunnel ? 0.42 : 0.02, t, 0.12);
     const wv = clamp(speed / 80, 0, 1);
-    this.windGain.gain.setTargetAtTime(wv * wv * 0.7, t, 0.1);
+    this.windGain.gain.setTargetAtTime(wv * wv * (tunnel ? 0.35 : 0.55), t, 0.1);
     this.bp.frequency.setTargetAtTime(300 + wv * 1400, t, 0.1);
   }
 }

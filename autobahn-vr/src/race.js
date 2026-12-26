@@ -1,12 +1,14 @@
 // Zeitrennen: Route, Checkpoints, Zeitnahme, Bestzeiten und Ghost.
 import * as THREE from 'three';
-import { buildBikeModel } from './bike.js';
+import { buildBikeModel } from './bikemodels.js';
+import { circuitRoute } from './circuits.js';
 import { clamp, formatTime, lerp, wrapAngle } from './util.js';
 
 const KEY = (id) => 'avr-best-' + id;
 
 export function buildRoute(world, track) {
   const net = world.network, proj = world.proj;
+  if (track.circuit) return circuitRoute(net, track.laps);
   const s = proj.toLocal(track.start[0], track.start[1]);
   const e = proj.toLocal(track.end[0], track.end[1]);
   const main = (r) => r.kind !== 'link';
@@ -116,19 +118,23 @@ export class Race {
     const L = route.length;
     const n = clamp(Math.round(L / 1500), 3, 16);
     this.cps = [];
-    for (let k = 1; k <= n; k++) {
+    if (route.cps) for (const c of route.cps) {
+      const p = route.pts[c.idx], m = c.lapEnd ? new THREE.Group() : gate(p, false, 0x34e1ff); // Start/Ziel hat eine eigene Anlage
+      this.group.add(m);
+      this.cps.push({ ...c, p, mesh: m, prev: null });
+    } else for (let k = 1; k <= n; k++) {
       const d = (L * k) / n - (k === n ? 25 : 0);
       let i = 0;
       while (i < route.pts.length - 1 && route.cum[i] < d) i++;
       const p = route.pts[i];
       const m = gate(p, k === n, 0x34e1ff);
       this.group.add(m);
-      this.cps.push({ idx: i, p, mesh: m, finish: k === n, prev: -1 });
+      this.cps.push({ idx: i, p, mesh: m, finish: k === n, prev: null });
     }
     try { this.best = JSON.parse(localStorage.getItem(KEY(track.id)) || 'null'); } catch { this.best = null; }
     this.ghostModel = null;
     if (this.best?.ghost?.length) {
-      this.ghostModel = buildBikeModel(0x40c8ff, { ghost: true });
+      this.ghostModel = buildBikeModel(0x40c8ff, { ghost: true, type: this.best.bike });
       this.ghostModel.traverse((o) => {
         if (o.isMesh) { o.material = o.material.clone(); o.material.transparent = true; o.material.opacity = 0.35; o.material.depthWrite = false; }
       });
@@ -151,7 +157,8 @@ export class Race {
     this.ghostTimer = 0;
     this.progress = 0;
     this.offTimer = 0;
-    this.cps.forEach((c) => { c.mesh.visible = true; c.prev = -1; });
+    this.cps.forEach((c) => { c.mesh.visible = true; c.prev = null; });
+    this.lapStart = 0; this.laps = [];
     this.respawn(0);
   }
 
@@ -165,6 +172,11 @@ export class Race {
   }
 
   status() {
+    if (this.route.laps) {
+      const lap = Math.min(this.route.laps, this.laps.length + 1);
+      const run = this.state === 'running';
+      return { raceTime: run ? this.time - this.lapStart : this.state === 'finished' ? this.time : 0, cp: this.state === 'finished' ? 'Gesamt' : `Runde ${lap}/${this.route.laps}` };
+    }
     if (this.state === 'countdown') return { raceTime: 0, cp: `CP 0/${this.cps.length}` };
     return { raceTime: this.time, cp: `CP ${this.next}/${this.cps.length}` };
   }
@@ -216,7 +228,7 @@ export class Race {
       const p = cp.p;
       const ex = bike.pos.x - p.gx, ez = bike.pos.z - p.gz;
       const along = ex * p.tx + ez * p.tz, lat = ex * -p.tz + ez * p.tx;
-      const crossed = cp.prev < 0 && along >= 0 && Math.abs(lat) < p.hw + 8 && Math.abs(bike.pos.y - p.y) < 10;
+      const crossed = cp.prev != null && cp.prev < 0 && cp.prev > -30 && along >= 0 && Math.abs(lat) < p.hw + 8 && Math.abs(bike.pos.y - p.y) < 10;
       cp.prev = along;
       if (crossed || (this.progress > cp.idx + 2 && off < 30)) this._pass(cp);
     }
@@ -253,15 +265,23 @@ export class Race {
     const dtxt = delta == null ? '' : (delta <= 0 ? '−' : '+') + Math.abs(delta).toFixed(2) + ' s';
     const dcol = delta == null ? '#ffffff' : delta <= 0 ? '#6dff8a' : '#ff8080';
     this.audio.burst('checkpoint');
+    let lapTxt = null;
+    if (cp.lapEnd) {
+      const t = this.time - this.lapStart, prevBest = Math.min(this.best?.bestLap ?? Infinity, ...this.laps);
+      this.laps.push(t); this.lapStart = this.time;
+      lapTxt = `Runde ${this.laps.length}: ${formatTime(t)}` + (t < prevBest && prevBest < Infinity ? ' ★ schnellste Runde' : '');
+    }
     if (cp.finish) {
       this.state = 'finished';
       const isBest = !this.best || this.time < this.best.time;
       if (isBest) {
-        this.best = { time: this.time, splits: this.splits, ghost: this.ghost, date: Date.now() };
+        this.best = { time: this.time, splits: this.splits, bestLap: this.laps.length ? Math.min(...this.laps, this.best?.bestLap ?? Infinity) : undefined, ghost: this.ghost, bike: this.bike.model.userData.type, date: Date.now() };
         try { localStorage.setItem(KEY(this.track.id), JSON.stringify(this.best)); }
         catch { try { localStorage.setItem(KEY(this.track.id), JSON.stringify({ ...this.best, ghost: [] })); } catch { /* voll */ } }
       }
       this.hud.message(isBest ? 'Neue Bestzeit!' : 'Ziel!', `${formatTime(this.time)} ${dtxt}  ·  R/B = nochmal`, 8, isBest ? '#ffd040' : '#ffffff');
+    } else if (lapTxt) {
+      this.hud.message(lapTxt, `Gesamt ${formatTime(this.time)}  ${dtxt}`, 3.5, dcol);
     } else {
       this.hud.message(formatTime(this.time), `Checkpoint ${this.next}/${this.cps.length}  ${dtxt}`, 2.2, dcol);
     }

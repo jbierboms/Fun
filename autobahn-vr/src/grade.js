@@ -8,7 +8,7 @@
 // Geloest per CG, vorkonditioniert mit einer Band-Cholesky entlang der Strassenketten.
 import { lerp } from './util.js';
 
-const SMOOTH = { motorway: 95, trunk: 75, link: 45 }; // Glaettungslaenge l (m)
+const SMOOTH = { motorway: 95, trunk: 75, link: 45, raceway: 55 }; // Glaettungslaenge l (m)
 const TENSION = 150; // Bruecken/Tunnel: Abklinglaenge zur Geraden (m)
 const W_COUPLE = 12;
 const CLEARANCE = 6.5;

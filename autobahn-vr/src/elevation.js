@@ -82,7 +82,7 @@ export class Elevation {
 
   // Hoehe in Metern ueber NN (bilinear).
   at(lat, lon) {
-    if (this.mock) return mockHeight(lat, lon);
+    if (this.mock) return this.mock.height ? this.mock.height(lat, lon) : mockHeight(lat, lon);
     const fx = lonToTX(lon) * 256 - 0.5, fy = latToTY(lat) * 256 - 0.5;
     const ix = Math.floor(fx), iy = Math.floor(fy);
     const ax = fx - ix, ay = fy - iy;

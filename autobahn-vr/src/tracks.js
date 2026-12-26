@@ -14,6 +14,8 @@ export const PLACES = [
   { id: 'a9', name: 'Altmühltal (A 9)', lat: 49.0450, lon: 11.3700 },
   { id: 'brenner', name: 'Brennerautobahn (A 13, Tirol)', lat: 47.2117, lon: 11.3989 },
   { id: 'gotthard', name: 'Leventina (A 2, Schweiz)', lat: 46.4790, lon: 8.7950 },
+  { id: 'c-eifel', name: '🏁 Rennstrecke: Eifelring (freies Fahren)', circuit: 'eifel' },
+  { id: 'c-stadion', name: '🏁 Rennstrecke: Stadionkurs (freies Fahren)', circuit: 'stadion' },
   { id: 'mock', name: 'Testgelände (offline, ohne Karte)', lat: MOCK_ORIGIN.lat, lon: MOCK_ORIGIN.lon, mock: true },
 ];
 
@@ -24,6 +26,8 @@ const mockAt = (s) => {
 };
 
 export const TRACKS = [
+  { id: 'c-eifel', name: '🏁 Eifelring', desc: 'Rennstrecke, 5,0 km, hügelig und kurvig – 3 Runden', circuit: 'eifel', laps: 3 },
+  { id: 'c-stadion', name: '🏁 Stadionkurs', desc: 'Rennstrecke, 3,0 km, lange Geraden, Haarnadel – 3 Runden', circuit: 'stadion', laps: 3 },
   { id: 'avus', name: 'AVUS', desc: 'Berlin, A 115 – die alte Rennstrecke, schnurgerade', start: [52.4985, 13.2780], end: [52.4330, 13.1990] },
   { id: 'a8', name: 'Albaufstieg', desc: 'A 8 Aichelberg → Hohenstadt, kurvig bergauf', start: [48.6310, 9.5700], end: [48.5430, 9.6700] },
   { id: 'a9', name: 'Altmühl-Sprint', desc: 'A 9 Allersberg → Greding, lang und schnell', start: [49.2300, 11.2550], end: [49.0480, 11.3700] },

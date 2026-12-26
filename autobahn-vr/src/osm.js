@@ -22,7 +22,7 @@ export function tileBBox(key) {
 const r4 = (v) => v.toFixed(4);
 
 export async function fetchWays(bb, { mock = false, onStatus } = {}) {
-  if (mock) return buildMockElements(bb);
+  if (mock) return mock.elements ? mock.elements() : buildMockElements(bb);
   const q = `[out:json][timeout:90];way["highway"~"^(${HW})$"](${r4(bb.s)},${r4(bb.w)},${r4(bb.n)},${r4(bb.e)});out body geom;`;
   const qs = '?data=' + encodeURIComponent(q);
 

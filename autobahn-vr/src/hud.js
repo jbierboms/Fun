@@ -1,6 +1,7 @@
-// Cockpit-Display, Meldungstafel und Komfort-Vignette.
+// Meldungstafel und Komfort-Vignette.
 import * as THREE from 'three';
 import { formatTime } from './util.js';
+import { Instruments, roundRect } from './dash.js';
 
 function canvasPlane(w, h, cw, ch, opts = {}) {
   const c = document.createElement('canvas');
@@ -14,12 +15,9 @@ function canvasPlane(w, h, cw, ch, opts = {}) {
 }
 
 export class Hud {
-  constructor(bikeModel, rig, camera) {
-    // Tacho
-    this.dash = canvasPlane(0.25, 0.125, 512, 256);
-    this.dash.mesh.position.set(0, 0.0, 0);
-    bikeModel.userData.dashAnchor.add(this.dash.mesh);
-    this.lastDash = 0;
+  constructor(bikeModel, rig, camera, spec, { night = false } = {}) {
+    this.instruments = new Instruments(bikeModel, spec, { night });
+    this.lastEl = 0;
     // Meldungen (horizontstabil vor dem Fahrer)
     this.board = canvasPlane(3.2, 0.8, 1024, 256, { depthTest: false, depthWrite: false });
     this.board.mesh.position.set(0, 1.75, -7);
@@ -73,58 +71,13 @@ void main(){ float r = length(vUv - 0.5) * 2.0; float inner = mix(1.3, 0.45, uS)
     this.vignette.material.uniforms.uS.value = this.vig;
     this.vignette.visible = s.xr && this.vig > 0.01;
 
-    if (now - this.lastDash < 90) return;
-    this.lastDash = now;
-    const { ctx, c, tex } = this.dash;
-    ctx.clearRect(0, 0, c.width, c.height);
-    ctx.fillStyle = 'rgba(8,10,16,0.92)';
-    roundRect(ctx, 4, 4, c.width - 8, c.height - 8, 36); ctx.fill();
-    // Drehzahlband
-    const f = Math.min(1, s.rpm / 13000);
-    const grd = ctx.createLinearGradient(30, 0, 482, 0);
-    grd.addColorStop(0, '#3fd0ff'); grd.addColorStop(0.7, '#ffcc33'); grd.addColorStop(1, '#ff3344');
-    ctx.fillStyle = 'rgba(255,255,255,0.08)'; ctx.fillRect(30, 24, 452, 22);
-    ctx.fillStyle = grd; ctx.fillRect(30, 24, 452 * f, 22);
-    ctx.textAlign = 'right'; ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 120px system-ui, sans-serif';
-    ctx.fillText(Math.round(s.kmh), 330, 160);
-    ctx.textAlign = 'left'; ctx.font = '30px system-ui, sans-serif'; ctx.fillStyle = '#9fb3c8';
-    ctx.fillText('km/h', 340, 160);
-    ctx.font = 'bold 64px system-ui, sans-serif'; ctx.fillStyle = '#ffcc33';
-    ctx.fillText(s.gear, 430, 120);
-    ctx.font = '30px system-ui, sans-serif'; ctx.fillStyle = '#d8e4f0';
-    ctx.textAlign = 'left';
-    if (s.road) ctx.fillText(s.road, 34, 222);
-    if (s.lean != null) {
-      const ld = Math.round(Math.abs(s.lean) * 57.3);
-      ctx.font = 'bold 30px system-ui, sans-serif';
-      ctx.fillStyle = ld > 48 ? '#ff6060' : ld > 35 ? '#ffcc33' : '#9fe0ff';
-      ctx.fillText((s.lean < -0.01 ? '◀ ' : s.lean > 0.01 ? '▶ ' : '') + ld + '°', 34, 100);
-    }
-    ctx.textAlign = 'right';
-    if (s.raceTime != null) {
-      ctx.fillStyle = '#ffffff'; ctx.font = 'bold 34px system-ui, sans-serif';
-      ctx.fillText(formatTime(s.raceTime), 480, 222);
-      if (s.cp) { ctx.font = '24px system-ui, sans-serif'; ctx.fillStyle = '#9fb3c8'; ctx.fillText(s.cp, 480, 186); }
-    } else if (s.offroad) {
-      ctx.fillStyle = '#ffb060'; ctx.fillText('Gelände', 480, 222);
-    }
-    tex.needsUpdate = true;
-
+    this.instruments.update(dt, s);
+    if (now - this.lastEl < 90) return;
+    this.lastEl = now;
     if (this.el) {
       this.el.innerHTML = `<div class="spd">${Math.round(s.kmh)}<small> km/h</small></div>` +
         `<div class="sub">Schräglage ${Math.round(Math.abs(s.lean || 0) * 57.3)}° · Gang ${s.gear}${s.road ? ' · ' + s.road : ''}${s.offroad ? ' · Gelände' : ''}</div>` +
         (s.raceTime != null ? `<div class="race">${formatTime(s.raceTime)} <small>${s.cp || ''}</small></div>` : '');
     }
   }
-}
-
-function roundRect(ctx, x, y, w, h, r) {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
-  ctx.closePath();
 }
