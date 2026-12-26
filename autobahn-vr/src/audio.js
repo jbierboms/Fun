@@ -75,6 +75,8 @@ export class EngineAudio {
     this.noise.start();
   }
 
+  stop() { this.ctx?.close().catch(() => {}); this.ctx = null; }
+
   setMuted(m) {
     this.muted = m;
     if (this.master) this.master.gain.setTargetAtTime(m ? 0 : 0.6, this.ctx.currentTime, 0.05);
@@ -88,7 +90,7 @@ export class EngineAudio {
     const g = ctx.createGain();
     const t = ctx.currentTime;
     if (type === 'crash') { f.type = 'lowpass'; f.frequency.value = 900; g.gain.setValueAtTime(0.9, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.8); }
-    else if (type === 'bump' || type === 'land') { f.type = 'lowpass'; f.frequency.value = 300; g.gain.setValueAtTime(0.7, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.25); }
+    else if (type === 'bump' || type === 'land' || type === 'deny') { f.type = 'lowpass'; f.frequency.value = 300; g.gain.setValueAtTime(0.7, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.25); }
     else if (type === 'checkpoint') {
       const o = ctx.createOscillator(); o.type = 'triangle';
       o.frequency.setValueAtTime(880, t); o.frequency.setValueAtTime(1320, t + 0.09);
@@ -118,19 +120,22 @@ export class EngineAudio {
     src.connect(f); f.connect(g); g.connect(this.master); src.start(t); src.stop(t + len + 0.05);
   }
 
-  update(dt, speed, throttle, air, tunnel = false) {
+  // box: Handschaltung (gearbox.js) oder null fuer Automatik
+  update(dt, speed, throttle, air, tunnel = false, box = null) {
     const { gears, idle, redline } = this.spec, top = gears.length - 1;
     const frac = (g) => speed / gears[g];
     this.shiftT = Math.max(0, this.shiftT - dt);
     this.cut = Math.max(0, this.cut - dt);
     this.hold = Math.max(0, (this.hold || 0) - dt);
     // Automatik: bei Vollgas ausdrehen, beim Gleiten frueh hochschalten
-    if (!this.hold && !air) {
+    if (box) {
+      if (box.gear !== this.gear) { if (box.gear > this.gear) this.cut = 0.075; else this.blip = 0.15; this.shiftT = 0.14; this.gear = box.gear; }
+    } else if (!this.hold && !air) {
       const up = lerp(0.52, 0.965, throttle), down = lerp(0.27, 0.5, throttle);
       if (this.gear < top && frac(this.gear) > up) { this.gear++; this.cut = 0.075; this.shiftT = 0.12; this.hold = 0.45; }
       else if (this.gear > 1 && frac(this.gear) < down && frac(this.gear - 1) < 0.93) { this.gear--; this.shiftT = 0.16; this.blip = 0.13; this.hold = 0.3; }
     }
-    if (speed < 0.5) this.gear = 1;
+    if (speed < 0.5 && !box) this.gear = 1;
     // Im 1. Gang rutscht beim Anfahren die Kupplung
     const slip = this.gear === 1 ? idle + throttle * (redline * 0.42 - idle) * clamp(1.4 - frac(1) * 2, 0, 1) : idle;
     let target = Math.max(slip, frac(this.gear) * redline);

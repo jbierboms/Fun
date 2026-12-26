@@ -5,6 +5,9 @@ import { solveHeights } from './grade.js';
 
 const STEP = 6; // Meter zwischen Stuetzpunkten
 const CELL = 32;
+// Stadtstrassen: [Rang, Spurbreite, Fahrstreifen, Tempo km/h]
+const STREET = { trunk: [5, 3.4, 4, 60], primary: [4, 3.3, 2, 50], secondary: [3, 3.2, 2, 50], tertiary: [2, 3.1, 2, 50], unclassified: [1, 2.8, 2, 30], residential: [1, 2.8, 2, 30], living_street: [0, 2.6, 2, 15] };
+const WALK = 3.6; // Gehweg samt Parkstreifen
 const LANE = 3.5;
 const RAIL = [[0.44, 0.0], [0.5, 0.075], [0.58, 0.075], [0.63, 0.015], [0.68, 0.075], [0.76, 0.075], [0.82, 0.0]]; // [Hoehe, Tiefe]
 
@@ -14,12 +17,13 @@ export function makeRoadMaterial() {
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uGlow = mat.userData.uniforms.uGlow;
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec2 aUV;\nattribute vec4 aRoad;\nvarying vec2 vRUV;\nvarying vec4 vRoad;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRUV = aUV; vRoad = aRoad;');
+      .replace('#include <common>', '#include <common>\nattribute vec2 aUV;\nattribute vec4 aRoad;\nvarying vec2 vRUV;\nvarying vec4 vRoad;\nvarying vec2 vRW;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRUV = aUV; vRoad = aRoad; vRW = position.xz;');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
 varying vec2 vRUV;
 varying vec4 vRoad;
+varying vec2 vRW;
 uniform float uGlow;
 float rhash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
 float rnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
@@ -30,7 +34,7 @@ float roadGrain(float u, float v){ float w = fwidth(v);
     + 0.75 * mix(rnoise(vec2(u * 2.4, v * 1.1)), 0.5, smoothstep(0.25, 0.9, w))
     + 0.5 * mix(rnoise(vec2(u * 11.0, v * 7.0)), 0.5, smoothstep(0.03, 0.12, w)) - 0.35; }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
-float lineMask = 0.0;
+float lineMask = 0.0, lampPool = 0.0;
 {
   float kind = vRoad.w;
   float u = vRUV.x, v = vRUV.y;
@@ -63,6 +67,30 @@ float lineMask = 0.0;
     if (ph > 0.84) { float pl = mod(v, 37.0) - 6.0, pe = min(min(pl, 5.0 + 22.0 * fract(ph * 91.0) - pl), min(laneF, 1.0 - laneF) * ${LANE.toFixed(1)} - 0.35);
       asph *= 1.0 - 0.17 * smoothstep(-av, av, pe); }
     diffuseColor.rgb = mix(asph, vec3(0.93, 0.93, 0.9), lineMask);
+  } else if (kind > 4.7) {
+    // Gehweg: Bordstein, Platten
+    float au = fwidth(u) + 0.002;
+    vec2 g = abs(fract(vRW / 0.9) - 0.5); float aw = fwidth(vRW.x) + fwidth(vRW.y);
+    float joint = smoothstep(0.5 - 0.03 - aw, 0.5 - 0.02, max(g.x, g.y)) * (1.0 - smoothstep(0.08, 0.35, aw));
+    diffuseColor.rgb = vec3(0.40, 0.385, 0.36) * (0.9 + 0.2 * rnoise(vRW * 0.7)) * (1.0 - 0.22 * joint);
+    diffuseColor.rgb = mix(vec3(0.56, 0.55, 0.53), diffuseColor.rgb, smoothstep(0.16 - au, 0.16 + au, u));
+    lampPool = 1.0;
+  } else if (kind > 3.7) {
+    // Stadtstrasse: Koernung in Weltkoordinaten, damit sich Kreuzungen nahtlos ueberdecken
+    float W = abs(vRoad.z), L = abs(vRoad.x), lw = (W - 2.0 * vRoad.y) / L;
+    float aa = fwidth(u) * 0.8 + 0.002, av = fwidth(v) * 0.8 + 0.002;
+    vec3 asph = vec3(0.165, 0.168, 0.182) * (0.84 + 0.26 * roadGrain(vRW.x, vRW.y));
+    float on = smoothstep(4.2, 4.3, kind);
+    float dash = smoothstep(-av, av, 3.0 - mod(v, 9.0)) * smoothstep(-av, av, mod(v, 9.0));
+    for (int k = 1; k < 8; k++) {
+      if (float(k) > L - 0.5) break;
+      bool mid = vRoad.x > 0.0 && abs(float(k) - L * 0.5) < 0.1 && L > 3.5;
+      float m = 1.0 - smoothstep(0.06 - aa, 0.06 + aa, abs(abs(u - vRoad.y - float(k) * lw) - (mid ? 0.13 : 0.0)));
+      lineMask = max(lineMask, mid ? m : m * dash);
+    }
+    lineMask *= on;
+    diffuseColor.rgb = mix(asph, vec3(0.9, 0.9, 0.87), lineMask);
+    lampPool = 1.0;
   } else if (kind > 2.5) {
     // Rennstrecke: x/z = Curb links/rechts, durchgezogene Randlinien, Gummiabrieb
     float W = vRoad.y * 2.0 + 3.0 * ${LANE.toFixed(1)}, e = min(u, W - u), k = u < W * 0.5 ? vRoad.x : vRoad.z;
@@ -83,7 +111,11 @@ float lineMask = 0.0;
 }`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
 totalEmissiveRadiance += vec3(0.9, 0.92, 1.0) * lineMask * uGlow;
-if (vRoad.w < 1.5 && vRoad.z < 0.0) { // Tunnel: warme Lichtinseln unter den Leuchten
+if (lampPool > 0.5) { // Strassenlaternen alle 32 m (Lichtkegel ohne echte Lichter)
+  float d = (mod(vRUV.y, 32.0) - 16.0) / 13.0;
+  totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.72, 0.42) * smoothstep(0.3, 0.8, uGlow) * (0.05 + 0.42 * exp(-d * d * 3.0));
+}
+if ((vRoad.w < 1.5 || (vRoad.w > 3.7 && vRoad.w < 4.7)) && vRoad.z < 0.0) { // Tunnel: warme Lichtinseln unter den Leuchten
   float pool = 0.65 + 0.35 * cos(vRUV.y * 0.5236);
   totalEmissiveRadiance += diffuseColor.rgb * vec3(0.95, 0.66, 0.38) * pool;
 }
@@ -110,7 +142,7 @@ function kerbs(r) {
   return [L, R];
 }
 
-function chaikin(pts, iters) {
+function chaikin(pts, iters, cut = 60) {
   let p = pts;
   for (let it = 0; it < iters; it++) {
     if (p.length < 3) return p;
@@ -119,7 +151,7 @@ function chaikin(pts, iters) {
       const a = p[i], b = p[i + 1];
       const segL = Math.hypot(b.x - a.x, b.z - a.z);
       // lange Geraden nicht zu stark anschneiden (max 60 m)
-      const f = Math.min(0.25, 60 / Math.max(segL, 1));
+      const f = Math.min(0.25, cut / Math.max(segL, 1));
       if (i > 0) out.push({ x: lerp(a.x, b.x, f), z: lerp(a.z, b.z, f) });
       if (i < p.length - 2) out.push({ x: lerp(a.x, b.x, 1 - f), z: lerp(a.z, b.z, 1 - f) });
     }
@@ -147,13 +179,16 @@ function resample(pts, step) {
 }
 
 export class Road {
-  constructor(el, proj) {
+  constructor(el, proj, city = false) {
     const t = el.tags || {};
     this.id = el.id;
     this.tags = t;
     const hw = t.highway;
     this.kind = hw === 'motorway' || hw === 'trunk' || hw === 'raceway' ? hw : 'link';
-    let oneway = t.oneway === 'yes' || t.oneway === '1' || t.oneway === '-1' ||
+    const cls = String(hw).replace('_link', ''), st = city && cls !== 'motorway' ? STREET[cls] || STREET.residential : null;
+    if (st) { this.kind = 'street'; this.rank = st[0]; }
+    this.laneW = st ? st[1] : LANE;
+    let oneway = t.oneway === 'yes' || (st && t.junction === 'roundabout') || t.oneway === '1' || t.oneway === '-1' ||
       ((hw === 'motorway' || hw === 'motorway_link') && t.oneway !== 'no');
     let geom = el.geometry.map((g) => proj.toLocal(g.lat, g.lon));
     let nodes = el.nodes.slice();
@@ -164,23 +199,27 @@ export class Road {
     this.tunnel = !!t.tunnel && t.tunnel !== 'no' && t.tunnel !== 'building_passage';
     this.layer = parseInt(t.layer || '0', 10) || 0;
     let lanes = parseInt(t.lanes || '', 10);
-    if (!lanes || lanes < 1) lanes = this.kind === 'link' ? 1 : 2;
+    if (!lanes || lanes < 1) lanes = this.kind === 'link' || (st && (/_link/.test(hw) || (oneway && st[0] < 3))) ? 1 : oneway || !st ? 2 : st[2];
     if (!oneway && lanes < 2) lanes = 2;
     this.lanes = Math.min(lanes, 7);
     this.lm = this.kind === 'link' ? 0.6 : 0.9;
     this.rm = this.kind === 'motorway' && oneway ? 2.8 : 0.8;
     if (this.kind === 'raceway') this.lm = this.rm = 1.15; // Platz fuer Curbs
-    this.width = this.lm + this.lanes * LANE + this.rm;
+    if (st) { this.lm = this.rm = 0.45; if (this.lanes === 1) this.laneW = 3.8; }
+    this.width = this.lm + this.lanes * this.laneW + this.rm;
     this.hw = this.width / 2;
     this.ref = t.ref || '';
     this.name = t.name || '';
-    this.maxspeed = parseInt(t.maxspeed || '', 10) || null;
+    this.walk = st && !this.tunnel && st[0] < 5 ? (this.bridge ? 1.8 : WALK) : 0;
+    this.ew = this.hw + this.walk; // befahrbarer Rand samt Gehweg
+    this.maxspeed = (parseInt(t.maxspeed || '', 10) || 0) * (/mph/.test(t.maxspeed) ? 1.609 : 1) || null;
+    this.limit = this.maxspeed || (st ? st[3] : 100); // km/h
 
     // Geometrie glaetten und gleichmaessig abtasten
     const origCum = [0];
     for (let i = 1; i < geom.length; i++) origCum.push(origCum[i - 1] + Math.hypot(geom[i].x - geom[i - 1].x, geom[i].z - geom[i - 1].z));
     const Lo = origCum[origCum.length - 1] || 1;
-    const sm = chaikin(geom, this.kind === 'link' ? 2 : 3);
+    const sm = st ? chaikin(geom, 2, 5) : chaikin(geom, this.kind === 'link' ? 2 : 3);
     const { out, L } = resample(sm, STEP);
     const n = (this.n = out.length);
     this.length = L;
@@ -204,6 +243,8 @@ export class Road {
     this.origGeom = geom;
     this.guardL = new Uint8Array(n);
     this.guardR = new Uint8Array(n);
+    this.walkL = new Uint8Array(n).fill(1); // Gehweg vorhanden? (Luecken an Kreuzungen)
+    this.walkR = new Uint8Array(n).fill(1);
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
     for (let i = 0; i < n; i++) {
       minX = Math.min(minX, this.x[i]); maxX = Math.max(maxX, this.x[i]);
@@ -214,10 +255,11 @@ export class Road {
 
   // Lateraler Versatz (rechts +) einer Fahrspur-Mitte. lane 0 = ganz rechts.
   laneOffset(lane) {
-    const fromLeft = this.lm + (this.lanes - 1 - lane + 0.5) * LANE;
+    const fromLeft = this.lm + (this.lanes - 1 - lane + 0.5) * this.laneW;
     return fromLeft - this.hw;
   }
-  get displayRef() { return this.ref || this.name || ''; }
+  get displayRef() { return (this.kind === 'street' ? this.name || this.ref : this.ref || this.name) || ''; }
+  get lanesPerDir() { return this.oneway ? this.lanes : Math.max(1, this.lanes >> 1); }
 }
 
 export class RoadNetwork {
@@ -275,7 +317,8 @@ export class RoadNetwork {
     this.forEachSeg(x, z, 14, (road, i) => {
       if (!road.y) return;
       const p = this._proj(road, i, x, z);
-      if (p.d2 > (road.hw + margin) ** 2) return;
+      if (p.d2 > (road.ew + margin) ** 2) return;
+      if (road.walk && Math.abs(p.lat) > road.hw + margin) { const g = p.lat < 0 ? road.walkL : road.walkR; if (!g[i] || !g[i + 1]) return; }
       const over = Math.max(0, p.d2 - p.lat * p.lat); // Ueberstand ueber das Segmentende
       let c = null;
       for (const q of cand) if (q.road === road) { c = q; break; }
@@ -293,6 +336,7 @@ export class RoadNetwork {
         score = dh > 1.6 ? 1000 + dh : Math.abs(dh);
         if (c.over > 0.01) score += 0.5 + Math.sqrt(c.over); // steht schon hinter dem Strassenende
         else if (c.road === prefer) score -= 0.3;
+        if (Math.abs(c.lat) > c.road.hw) score += 0.4; // Gehweg nur, wenn keine Fahrbahn da ist
       }
       if (score < bestScore) { bestScore = score; best = c; }
     }
@@ -337,30 +381,46 @@ export class RoadNetwork {
       if (!road.y || road.tunnel) return;
       const p = this._proj(road, i, x, z), d = Math.sqrt(p.d2);
       const y = lerp(road.y[i], road.y[i + 1], p.t);
-      if (d < road.hw + 22 && p.d2 - p.lat * p.lat < 1) {
+      if (d < road.ew + 22 && p.d2 - p.lat * p.lat < 1) {
         let c = null;
         for (const q of near) if (q[0] === road) { c = q; break; }
         if (!c) near.push([road, d, y]); else if (d < c[1]) { c[1] = d; c[2] = y; }
       }
-      const inner = road.hw + 2;
+      const inner = road.ew + 2;
       if (road.bridge || d >= inner + 30 || d - inner >= bd) return;
       bd = d - inner; bt = y - 0.3; bin = 1;
     });
     // Gelaende-Dreiecke (16 m Raster) duerfen nie ueber eine Fahrbahn oder durch eine Bruecke ragen
-    for (const [road, d, y] of near) if (!road.bridge || d < road.hw + 12) cap = Math.min(cap, y - (road.bridge ? 0.9 : 0.35));
+    for (const [road, d, y] of near) if (!road.bridge || d < road.ew + 12) cap = Math.min(cap, y - (road.bridge ? 0.9 : 0.35));
     let bw = bin && (bd <= 0 ? 1 : 1 - bd / 30);
     bw = bw * bw * (3 - 2 * bw);
     return { h: Math.min(lerp(h, bt, bw), cap), w: bw };
   }
 
+  // Kein Gehweg, wo eine andere Strasse quert (sonst ragt er am Hang in deren Fahrbahn)
+  _computeWalks(road) {
+    for (const s of [-1, 1]) for (let i = 0; i < road.n; i++) {
+      const g = s < 0 ? road.walkL : road.walkR;
+      for (const o of [0.6, road.walk]) {
+        const x = road.x[i] - road.tz[i] * s * (road.hw + o), z = road.z[i] + road.tx[i] * s * (road.hw + o);
+        if (g[i]) this.forEachSeg(x, z, 10, (q, j) => {
+          if (!g[i] || q === road || !q.y || q.tunnel) return;
+          const p = this._proj(q, j, x, z);
+          if (p.d2 < (q.hw + 0.4) ** 2 && Math.abs(lerp(q.y[j], q.y[j + 1], p.t) - road.y[i]) < 3) g[i] = 0;
+        });
+      }
+    }
+  }
+
   _computeGuards(road) {
     const n = road.n;
     if (road.kind === 'raceway') { road.guardL.fill(0); road.guardR.fill(0); return; }
+    if (road.kind === 'street' && !road.bridge) return;
     for (const side of [-1, 1]) {
       const g = side < 0 ? road.guardL : road.guardR;
       for (let i = 0; i < n; i++) {
         const rx = -road.tz[i], rz = road.tx[i];
-        const off = road.hw + 0.45;
+        const off = road.ew + 0.45;
         const qx = road.x[i] + rx * off * side, qz = road.z[i] + rz * off * side;
         let gap = false;
         this.forEachSeg(qx, qz, 14, (o, j) => {
@@ -392,7 +452,7 @@ export class RoadNetwork {
     for (const el of elements) {
       if (this.byId.has(el.id) || !el.geometry || el.geometry.length < 2) continue;
       if (el.geometry.some((g) => !g)) continue;
-      const road = new Road(el, proj);
+      const road = new Road(el, proj, !!this.world.city);
       if (road.length < 3) continue;
       this.byId.set(el.id, road);
       this.roads.push(road);
@@ -415,7 +475,7 @@ export class RoadNetwork {
     if (!fresh.length) return null;
     for (const r of fresh) this._index(r);
     solveHeights(this, fresh);
-    for (const r of fresh) this._computeGuards(r);
+    for (const r of fresh) { this._computeGuards(r); if (r.walk) this._computeWalks(r); }
     this._buildMeshes(fresh);
 
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
@@ -445,12 +505,13 @@ export class RoadNetwork {
 
     for (const r of roads) {
       const n = r.n, hw = r.hw;
-      const race = r.kind === 'raceway', kindSurf = race ? 3 : r.oneway ? 0 : 1;
+      const race = r.kind === 'raceway', street = r.kind === 'street', kindSurf = race ? 3 : street ? 4 : r.oneway ? 0 : 1;
+      if (street) { this._streetMesh(r, pos, uv, info, idx); }
       const kerb = race ? kerbs(r) : null;
       const D = r.bridge ? 1.5 : 2.6, so = r.bridge ? 0.25 : 2.5;
       const base = pos.length / 3;
       const per = r.bridge ? 8 : 6;
-      for (let i = 0; i < n; i++) {
+      if (!street) for (let i = 0; i < n; i++) {
         const x = r.x[i], z = r.z[i], y = r.y[i], s = r.s[i];
         const rx = -r.tz[i], rz = r.tx[i];
         const lx = x - rx * hw, lz = z - rz * hw, Rx = x + rx * hw, Rz = z + rz * hw;
@@ -477,8 +538,7 @@ export class RoadNetwork {
           idx.push(a0, b0, a1, b0, b1, a1);
         }
       };
-      strip(0, 1); strip(2, 3); strip(4, 5);
-      if (r.bridge) strip(6, 7);
+      if (!street) { strip(0, 1); strip(2, 3); strip(4, 5); if (r.bridge) strip(6, 7); }
 
       // --- Tunnel ---
       if (r.tunnel) {
@@ -520,7 +580,7 @@ export class RoadNetwork {
         for (let i = 0; i < n; i++) {
           if (!g[i]) { prev = -1; continue; }
           const rx = -r.tz[i], rz = r.tx[i];
-          const off = (hw + 0.45) * side;
+          const off = (r.ew + (street ? 0.05 : 0.45)) * side;
           const px = r.x[i] + rx * off, pz = r.z[i] + rz * off, y = r.y[i];
           const b = railPos.length / 3;
           // W-Profil
@@ -538,7 +598,7 @@ export class RoadNetwork {
       }
 
       // --- Leitpfosten alle 50 m ---
-      if (!r.tunnel && !r.bridge && !race) {
+      if (!r.tunnel && !r.bridge && !race && !street) {
         let lastK = -1;
         for (let i = 0; i < n; i++) {
           const k = Math.floor(r.s[i] / 50);
@@ -618,6 +678,36 @@ export class RoadNetwork {
       im.computeBoundingSphere(); im.castShadow = im.receiveShadow = true;
       this.group.add(im);
     }
+  }
+
+  // Stadtstrasse: Fahrbahn, beidseits Gehweg mit Bordstein, Schuerze nach unten.
+  // Gehwege liegen 6 cm tiefer, dadurch verdeckt sie an Kreuzungen die querende Fahrbahn.
+  _streetMesh(r, pos, uv, info, idx) {
+    const n = r.n, base = pos.length / 3, D = r.bridge ? 1.3 : 1.6, w = r.walk, hw = r.hw;
+    // Markierung endet vor Kreuzungen
+    const mark = new Float32Array(n).fill(r.rank >= 2 && r.lanes > 1 ? 1 : 0);
+    r.nodes.forEach((id, k) => {
+      const occ = this.nodeOcc.get(id) || [], ends = occ.filter((o) => o.k === 0 || o.k === o.road.nodes.length - 1).length;
+      if (occ.length < 2 || (occ.length === 2 && ends === 2)) return; // nur Fortsetzung desselben Strassenzugs
+      const s0 = r.s[r.origDense[k]];
+      for (let i = 0; i < n; i++) if (Math.abs(r.s[i] - s0) < 13) mark[i] = 0;
+    });
+    // Innen nach aussen: [Querlage, Hoehe, Art, u]
+    const prof = [[-hw, 0, 4, 0], [hw, 0, 4, r.width]];
+    const lift = 0.004 * (r.rank * 3 + (Math.abs(r.id) % 3));
+    for (const s of [-1, 1]) prof.push([s * (hw - 0.3), -0.06, 5, -0.3], [s * (hw + w), -0.06, 5, w], [s * (hw + w), -0.06, 2, 0], [s * (hw + w + 0.2), -D, 2, D]);
+    if (r.bridge) prof.push([hw + w + 0.2, -D, 2, 0], [-hw - w - 0.2, -D, 2, 1]);
+    const P = prof.length;
+    for (let i = 0; i < n; i++) for (let [o, h, kind, u] of prof) {
+      if (w && Math.abs(o) > hw && !(o < 0 ? r.walkL : r.walkR)[i]) o = Math.sign(o) * (Math.abs(o) - w); // Gehweg endet
+      pos.push(r.x[i] - r.tz[i] * o, r.y[i] + h + lift, r.z[i] + r.tx[i] * o); uv.push(u, r.s[i]);
+      info.push(r.oneway ? -r.lanes : r.lanes, r.lm, r.tunnel ? -r.width : r.width, kind === 4 ? 4 + mark[i] * 0.4 : kind);
+    }
+    const strip = (A, B) => { for (let i = 0; i < n - 1; i++) { const a = base + i * P + A, b = base + i * P + B; idx.push(a, b, a + P, b, b + P, a + P); } };
+    strip(0, 1);
+    if (w) { strip(3, 2); strip(6, 7); }
+    strip(5, 4); strip(8, 9);
+    if (r.bridge) strip(10, 11);
   }
 
   _planSign(link, signs) {

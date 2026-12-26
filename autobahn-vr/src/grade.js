@@ -8,7 +8,7 @@
 // Geloest per CG, vorkonditioniert mit einer Band-Cholesky entlang der Strassenketten.
 import { lerp } from './util.js';
 
-const SMOOTH = { motorway: 95, trunk: 75, link: 45, raceway: 55 }; // Glaettungslaenge l (m)
+const SMOOTH = { motorway: 95, trunk: 75, link: 45, raceway: 55, street: 32 }; // Glaettungslaenge l (m)
 const TENSION = 150; // Bruecken/Tunnel: Abklinglaenge zur Geraden (m)
 const W_COUPLE = 12;
 const CLEARANCE = 6.5;
@@ -161,6 +161,12 @@ export function solveHeights(net, fresh) {
         p.road.length / (p.road.n - 1), q.road.length / (q.road.n - 1),
         varOf(p.road, p.atEnd ? p.road.n - 2 : 1), endVar.get(id), varOf(q.road, q.atEnd ? q.road.n - 2 : 1));
     }
+  }
+  // Kreuzungen und Einmuendungen in der Stadt: gemeinsamer Knoten = gleiche Hoehe
+  for (const r of fresh) for (let k = 0; k < r.nodes.length; k++) for (const o of net.nodeOcc.get(r.nodes[k]) || []) {
+    if (o.road === r || (r.kind !== 'street' && o.road.kind !== 'street') || (!vars.has(o.road) && !o.road.y)) continue;
+    const a = varOf(r, r.origDense[k]), b = varOf(o.road, o.road.origDense[o.k]);
+    if (a !== b) term(W_COUPLE * 12, 0, a, 1, b, -1);
   }
   // Kopplung ueberlappender Fahrbahnen, Kandidaten fuer lichte Hoehe
   const cross = [];

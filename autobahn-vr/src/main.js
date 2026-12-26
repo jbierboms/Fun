@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { Projection, clamp, damp } from './util.js';
 import { Elevation } from './elevation.js';
-import { fetchWays, tileKey, tileBBox, TILE, searchPlace } from './osm.js';
+import { fetchWays, tileKey, tileBBox, TILE as TILE_HWY, CITY_TILE, searchPlace } from './osm.js';
 import { RoadNetwork, makeRoadMaterial } from './roads.js';
 import { Terrain } from './terrain.js';
 import { Sky, PALETTES } from './sky.js';
@@ -17,7 +17,9 @@ import { Scenery } from './scenery.js';
 import { Traffic } from './traffic.js';
 import { Race, buildRoute, bestTime } from './race.js';
 import { circuitSource, buildDecor } from './circuits.js';
-import { PLACES, TRACKS } from './tracks.js';
+import { City } from './city.js';
+import { VrMenu, LoadScene } from './vrmenu.js';
+import { PLACES, CITIES, TRACKS } from './tracks.js';
 import { formatTime } from './util.js';
 
 const $ = (id) => document.getElementById(id);
@@ -25,18 +27,28 @@ const params = new URLSearchParams(location.search);
 
 // ---------- Einstellungen ----------
 const SETTINGS_KEY = 'avr-settings';
-const defaults = { mode: 'free', place: 'fra', track: 'avus', palette: 'abend', traffic: true, vignette: 0.6, tilt: false, gfx: 'mittel', sens: 1, livery: 'rot', bike: 'sport', custom: null };
+const defaults = { mode: 'free', place: 'fra', track: 'avus', palette: 'abend', traffic: true, vignette: 0.6, cam: 'horizont', gearbox: 'auto', city: 'berlin', customCity: null, gfx: 'mittel', sens: 1, livery: 'rot', bike: 'sport', custom: null };
 let settings = { ...defaults };
 try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}')); } catch { /* egal */ }
+if (settings.tilt) settings.cam = 'leicht'; // alte Einstellung
+delete settings.tilt;
 const save = () => localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
 
 // ---------- Menue ----------
 function setupMenu() {
   const placeSel = $('place');
-  for (const p of PLACES) placeSel.add(new Option(p.name, p.id));
-  if (settings.custom) placeSel.add(new Option('Eigener Ort: ' + settings.custom.name, 'custom'));
-  placeSel.value = settings.place;
-  if (!placeSel.value) placeSel.value = 'fra';
+  const cityMode = () => settings.mode === 'city';
+  const fillPlaces = () => {
+    placeSel.innerHTML = '';
+    for (const p of cityMode() ? CITIES : PLACES) placeSel.add(new Option(p.name, p.id));
+    const cu = cityMode() ? settings.customCity : settings.custom;
+    if (cu) placeSel.add(new Option('Eigener Ort: ' + cu.name, 'custom'));
+    placeSel.value = cityMode() ? settings.city : settings.place;
+    if (!placeSel.value) placeSel.selectedIndex = 0;
+    $('results').innerHTML = '';
+  };
+  const keepPlace = () => { if (settings.mode === 'race') return; settings[cityMode() ? 'city' : 'place'] = placeSel.value; };
+  placeSel.onchange = keepPlace;
 
   const list = $('tracks');
   const renderTracks = () => {
@@ -56,7 +68,8 @@ function setupMenu() {
   const setMode = (m) => {
     settings.mode = m;
     document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t.dataset.mode === m));
-    $('panel-free').hidden = m !== 'free';
+    $('panel-free').hidden = m === 'race';
+    if (m !== 'race') fillPlaces();
     $('panel-race').hidden = m !== 'race';
   };
   document.querySelectorAll('.tab').forEach((t) => (t.onclick = () => setMode(t.dataset.mode)));
@@ -74,7 +87,8 @@ function setupMenu() {
   const bkOut = () => { $('bikedesc').textContent = SPECS[bk.value].desc; };
   bk.onchange = bkOut; bkOut();
   $('traffic').checked = settings.traffic;
-  $('tilt').checked = settings.tilt;
+  $('cam').value = settings.cam;
+  $('gearbox').value = settings.gearbox;
   $('gfx').value = settings.gfx;
   $('vignette').value = String(settings.vignette);
   $('sens').value = String(settings.sens);
@@ -97,11 +111,9 @@ function setupMenu() {
         b.type = 'button';
         b.textContent = r.name;
         b.onclick = () => {
-          settings.custom = { name: r.name.split(',').slice(0, 2).join(','), lat: r.lat, lon: r.lon };
-          let opt = [...placeSel.options].find((o) => o.value === 'custom');
-          if (!opt) { opt = new Option('', 'custom'); placeSel.add(opt); }
-          opt.text = 'Eigener Ort: ' + settings.custom.name;
-          placeSel.value = 'custom';
+          settings[cityMode() ? 'customCity' : 'custom'] = { name: r.name.split(',').slice(0, 2).join(','), lat: r.lat, lon: r.lon };
+          settings[cityMode() ? 'city' : 'place'] = 'custom';
+          fillPlaces();
           out.innerHTML = '';
         };
         out.appendChild(b);
@@ -116,17 +128,18 @@ function setupMenu() {
   };
 
   $('start').onclick = () => {
-    settings.place = placeSel.value;
+    keepPlace();
     settings.palette = pal.value;
     settings.livery = $('livery').value;
     settings.bike = $('bike').value;
     settings.traffic = $('traffic').checked;
-    settings.tilt = $('tilt').checked;
+    settings.cam = $('cam').value;
+    settings.gearbox = $('gearbox').value;
     settings.gfx = $('gfx').value;
     settings.vignette = parseFloat($('vignette').value);
     settings.sens = parseFloat($('sens').value);
     save();
-    start().catch((e) => { console.error(e); status('Fehler: ' + e.message, true); $('start').disabled = false; });
+    launch();
   };
   if (params.get('autostart')) $('start').click();
 }
@@ -135,25 +148,14 @@ function status(t, err = false) {
   const s = $('status');
   s.textContent = t;
   s.classList.toggle('err', err);
+  R?.load.text(t);
 }
 
 // ---------- Spiel ----------
 let G = null;
+let R = null; // bleibt ueber Streckenwechsel hinweg bestehen: Renderer, Eingabe, VR-Menue
 
-async function start() {
-  $('start').disabled = true;
-  let origin, track = null, mock = params.has('mock');
-  if (settings.mode === 'race') {
-    track = TRACKS.find((t) => t.id === settings.track) || TRACKS[0];
-    if (track.circuit) { mock = circuitSource(track.circuit); origin = mock.origin; }
-    else { origin = { lat: track.start[0], lon: track.start[1] }; mock = mock || !!track.mock; }
-  } else {
-    const p = settings.place === 'custom' && settings.custom ? settings.custom : PLACES.find((x) => x.id === settings.place) || PLACES[0];
-    if (p.circuit) { mock = circuitSource(p.circuit); origin = mock.origin; }
-    else { origin = { lat: p.lat, lon: p.lon }; mock = mock || !!p.mock; }
-  }
-
-  // Renderer / Szene
+function setupRenderer() {
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.setSize(innerWidth, innerHeight);
@@ -162,12 +164,145 @@ async function start() {
   renderer.xr.setReferenceSpaceType('local');
   renderer.xr.setFoveation(0.5);
   $('app').appendChild(renderer.domElement);
+  const input = new Input(renderer), menu = new VrMenu(input), load = new LoadScene();
+  R = { renderer, input, menu, load };
+  addEventListener('resize', () => {
+    if (renderer.xr.isPresenting) return;
+    if (G) { G.camera.aspect = innerWidth / innerHeight; G.camera.updateProjectionMatrix(); }
+    renderer.setSize(innerWidth, innerHeight);
+  });
+  const vrBtn = $('vr');
+  navigator.xr?.isSessionSupported('immersive-vr').then((ok) => {
+    if (!ok) return;
+    vrBtn.hidden = false;
+    vrBtn.onclick = async () => {
+      if (renderer.xr.isPresenting) { renderer.xr.getSession().end(); return; }
+      const session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor', 'bounded-floor'] });
+      await renderer.xr.setSession(session);
+    };
+  }).catch(() => {});
+  renderer.xr.addEventListener('sessionstart', () => {
+    vrBtn.textContent = 'VR beenden';
+    if (!G) return;
+    G.recenter = 3; G.audio.start();
+    G.hud.message('Los geht’s', 'Menü: Y oder Stick drücken', 4);
+  });
+  renderer.xr.addEventListener('sessionend', () => {
+    vrBtn.textContent = 'In VR fahren';
+    if (menu.isOpen) menu.close();
+    if (!G) { location.reload(); return; } // Laden im Headset abgebrochen
+    G.paused = false; G.offset.position.set(0, 0, 0); G.offset.rotation.set(0, 0, 0);
+    G.camera.aspect = innerWidth / innerHeight; renderer.setSize(innerWidth, innerHeight);
+  });
+  setupVrMenu();
+}
+
+const CAMS = [['horizont', 'Horizont bleibt gerade'], ['leicht', 'neigt sich leicht mit'], ['starr', 'starr mit dem Motorrad']];
+const GEARS = [['auto', 'Automatik'], ['manuell', 'von Hand']];
+
+function setupVrMenu() {
+  const { menu, input } = R;
+  let S = settings; // Entwurf fuer "Neue Fahrt"
+  const cyc = (get, set, list) => ({ // list: () => [[id, Name]]
+    value: () => (list().find(([id]) => id === get()) || ['', '–'])[1],
+    step: (d) => { const l = list(), i = l.findIndex(([id]) => id === get()); set(l[(i + d + l.length) % l.length][0]); },
+  });
+  const live = (key, list, after) => cyc(() => settings[key], (v) => { settings[key] = v; save(); after?.(); }, () => list);
+  const resume = () => { menu.close(); input.barRef = null; if (G) { G.paused = false; if (G.muted !== undefined) G.audio.setMuted(G.muted); } };
+  R.resume = resume;
+  menu.titles = { main: 'Pause', trip: 'Neue Fahrt' };
+  menu.pages.main = () => [
+    { label: 'Weiterfahren', go: true, run: resume },
+    { label: 'Neue Fahrt: Ort, Strecke, Motorrad …', run: () => { S = { ...settings }; menu.go('trip'); } },
+    { label: G?.race ? 'Rennen neu starten' : 'Zurück auf die Straße', run: () => { if (G.race) { G.race.reset(); G.traffic.clear(); } else respawnFree(G.world, G.bike); resume(); } },
+    { label: 'Ansicht zentrieren', run: () => { G.recenter = 1; resume(); } },
+    { label: 'Kamera', ...live('cam', CAMS) },
+    { label: 'Schaltung', ...live('gearbox', GEARS, applyGearbox) },
+    { label: 'VR-Lenkung', value: () => Math.round(settings.sens * 100) + ' %', step: (d) => { settings.sens = clamp(Math.round((settings.sens + d * 0.1) * 100) / 100, 0.4, 1.6); input.sensitivity = settings.sens; save(); } },
+    { label: 'Vignette', ...live('vignette', [[0, 'aus'], [0.35, 'schwach'], [0.6, 'mittel'], [1, 'stark']]) },
+    { label: 'Ton', ...cyc(() => !G.muted, (v) => { G.muted = !v; G.audio.setMuted(!v); }, () => [[true, 'an'], [false, 'aus']]) },
+    { label: 'VR beenden', run: () => R.renderer.xr.getSession()?.end() },
+  ];
+  const draft = (key, list) => cyc(() => S[key], (v) => { S[key] = v; }, list);
+  const names = (l) => l.map((p) => [p.id, p.name]);
+  menu.pages.trip = () => {
+    const where = S.mode === 'race' ? ['Strecke', 'track', () => names(TRACKS)]
+      : S.mode === 'city' ? ['Stadt', 'city', () => [...names(CITIES), ...(S.customCity ? [['custom', S.customCity.name]] : [])]]
+        : ['Ort', 'place', () => [...names(PLACES), ...(S.custom ? [['custom', S.custom.name]] : [])]];
+    return [
+      { label: 'Modus', ...draft('mode', () => [['free', 'Autobahn frei'], ['city', 'Stadt frei'], ['race', 'Zeitrennen']]) },
+      { label: where[0], ...draft(where[1], where[2]) },
+      { label: 'Motorrad', ...draft('bike', () => Object.entries(SPECS).map(([k, b]) => [k, b.label])) },
+      { label: 'Lackierung', ...draft('livery', () => Object.entries(LIVERIES).map(([k, l]) => [k, l.label])) },
+      { label: 'Tageszeit', ...draft('palette', () => Object.entries(PALETTES).map(([k, p]) => [k, p.label])) },
+      { label: 'Grafik', ...draft('gfx', () => [['niedrig', 'niedrig'], ['mittel', 'mittel'], ['hoch', 'hoch']]) },
+      { label: 'Verkehr', ...draft('traffic', () => [[true, 'an'], [false, 'aus']]) },
+      { label: 'Losfahren', go: true, run: () => { Object.assign(settings, S); save(); menu.close(); launch(); } },
+      ...(G ? [{ label: 'Zurück', run: () => menu.go('main') }] : []),
+    ];
+  };
+}
+
+function applyGearbox() {
+  const man = settings.gearbox === 'manuell';
+  R.input.manual = man;
+  if (!G) return;
+  if (man && !G.bike.box.manual) G.bike.box.gear = clamp(G.audio.gear, 1, G.bike.box.top);
+  G.bike.box.manual = man;
+}
+
+// Fahrt starten; bei Fehlern im Headset zurueck ins Menue statt in eine Sackgasse
+function launch() {
+  return start().catch((e) => {
+    console.error(e); status('Fehler: ' + e.message, true); $('start').disabled = false;
+    if (R?.renderer.xr.isPresenting) { R.menu.note = 'Fehler: ' + e.message; R.menu.open(R.load.offset, R.load.camera, 'trip'); }
+  });
+}
+
+function teardown() {
+  const g = G; G = null; window.G = null;
+  g.dead = true; g.abort.abort(); g.audio.stop();
+  R.load.placed = false; R.input.attach(R.load.offset);
+  g.scene.traverse((o) => {
+    if (o.isLight) o.dispose?.();
+    if (o.isInstancedMesh) o.dispose();
+    o.geometry?.dispose();
+    for (const m of [o.material].flat()) if (m) { m.map?.dispose(); m.dispose(); }
+  });
+  g.scene.environment?.dispose();
+  R.renderer.renderLists.dispose();
+}
+
+async function start() {
+  $('start').disabled = true;
+  if (!R) setupRenderer();
+  if (G) teardown();
+  const { renderer, input } = R;
+  renderer.setAnimationLoop(() => { // Ladeanzeige im Headset
+    if (!renderer.xr.isPresenting) return;
+    input.update(0.016); R.menu.update(); R.load.render(renderer);
+  });
+  input.attach(R.load.offset);
+  const live = { dead: false }, abort = new AbortController(), on = { signal: abort.signal };
+  const cityMode = settings.mode === 'city', TILE = cityMode ? CITY_TILE : TILE_HWY;
+  let origin, track = null, mock = params.has('mock');
+  if (settings.mode === 'race') {
+    track = TRACKS.find((t) => t.id === settings.track) || TRACKS[0];
+    if (track.circuit) { mock = circuitSource(track.circuit); origin = mock.origin; }
+    else { origin = { lat: track.start[0], lon: track.start[1] }; mock = mock || !!track.mock; }
+  } else {
+    const [id, own, list] = cityMode ? [settings.city, settings.customCity, CITIES] : [settings.place, settings.custom, PLACES];
+    const p = id === 'custom' && own ? own : list.find((x) => x.id === id) || list[0];
+    if (p.circuit) { mock = circuitSource(p.circuit); origin = mock.origin; }
+    else { origin = { lat: p.lat, lon: p.lon }; mock = mock || !!p.mock; }
+  }
+
+  // Renderer / Szene
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, 0.05, 6000);
+  const camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, cityMode ? 0.08 : 0.05, 6000);
   const rig = new THREE.Group();
   const offset = new THREE.Group();
   rig.add(offset); offset.add(camera); scene.add(rig);
-  addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
 
   const sky = new Sky(scene);
   const roadMat = makeRoadMaterial();
@@ -210,6 +345,7 @@ async function start() {
     proj, elev, base, scene, mats, pal, gfx: settings.gfx,
     rawHeight: (x, z) => { const g = proj.toLatLon(x, z); return elev.at(g.lat, g.lon) - base; },
   };
+  if (cityMode) world.city = new City(world);
   world.network = new RoadNetwork(world);
   world.terrain = new Terrain(world);
   const scenery = new Scenery(scene, base);
@@ -224,20 +360,25 @@ async function start() {
     const entry = { state: 'loading' };
     entry.promise = (async () => {
       try {
-        const bb = tileBBox(key);
-        const ways = await fetchWays(bb, { mock, onStatus: (t) => G ? null : status(t) });
+        const bb = tileBBox(key, TILE);
+        const ways = await fetchWays(bb, { mock, city: cityMode, onStatus: (t) => (G || live.dead ? null : status(t)) });
+        if (live.dead) return;
         let s = 90, w = 180, n = -90, e = -180;
-        for (const way of ways) for (const g of way.geometry || []) {
+        for (const way of ways) for (const g of (way.tags?.highway && way.geometry) || []) {
           if (!g) continue;
           s = Math.min(s, g.lat); n = Math.max(n, g.lat); w = Math.min(w, g.lon); e = Math.max(e, g.lon);
         }
-        if (ways.length) await elev.ensure(s - 0.003, w - 0.003, n + 0.003, e + 0.003);
-        const bbox = world.network.addWays(ways);
+        if (s <= n) await elev.ensure(s - 0.003, w - 0.003, n + 0.003, e + 0.003);
+        if (live.dead) return;
+        const known = world.network.roads.length;
+        const bbox = world.network.addWays(cityMode ? ways.filter((e) => e.type === 'way' && e.tags?.highway) : ways);
+        world.city?.add(ways, world.network.roads.slice(known));
         world.terrain.invalidate(bbox);
         entry.state = 'done';
       } catch (err) {
         console.warn('Kachel fehlgeschlagen', key, err);
         entry.state = 'failed';
+        if (live.dead) return;
         if (G) G.hud.message('Kartendaten fehlen', 'Overpass nicht erreichbar', 3, '#ff9060');
         setTimeout(() => tiles.delete(key), 15000);
         throw err;
@@ -247,7 +388,7 @@ async function start() {
     return entry.promise;
   };
   const pump = async () => {
-    if (loading || !queue.length) return;
+    if (loading || live.dead || !queue.length) return;
     loading = true;
     const k = queue.shift();
     try { await loadTile(k); } catch { /* weiter */ }
@@ -271,14 +412,13 @@ async function start() {
   const spec = SPECS[model.userData.type];
   const EYE = new THREE.Vector3(...spec.eye);
   scene.add(model);
-  const bike = new Bike(world, model);
+  const bike = new Bike(world, model, { manual: settings.gearbox === 'manuell' });
   const head = new THREE.SpotLight(0xfff1d6, pal.headlight, 160, 0.45, 0.5, 1.2);
   head.position.set(0, 0.9, -1.1);
   head.target.position.set(0, -2, -40);
   head.visible = pal.headlight > 0;
   model.add(head, head.target);
 
-  const input = new Input(renderer, offset);
   input.sensitivity = settings.sens;
   const audio = new EngineAudio(spec);
   const hud = new Hud(model, rig, camera, spec, { night: settings.palette === 'nacht' });
@@ -288,7 +428,7 @@ async function start() {
 
   let race = null;
   if (track?.circuit) {
-    await loadTile(tileKey(origin.lat, origin.lon));
+    await loadTile(tileKey(origin.lat, origin.lon, TILE));
     race = new Race(world, track, buildRoute(world, track), { hud, audio, bike });
   } else if (track) {
     const lat0 = Math.min(track.start[0], track.end[0]) - 0.03, lat1 = Math.max(track.start[0], track.end[0]) + 0.03;
@@ -303,8 +443,8 @@ async function start() {
     if (!route) throw new Error('Keine Route gefunden – Kartendaten unvollständig?');
     race = new Race(world, track, route, { hud, audio, bike });
   } else {
-    status('Lade Autobahnen …');
-    await loadTile(tileKey(origin.lat, origin.lon));
+    status(cityMode ? 'Lade Stadt …' : 'Lade Autobahnen …');
+    await loadTile(tileKey(origin.lat, origin.lon, TILE));
     const sp = spawnNear(world, 0, 0, bike);
     if (!sp) {
       // naechste Nachbarkacheln probieren
@@ -323,10 +463,17 @@ async function start() {
     await new Promise((r) => setTimeout(r, k < 2 ? 0 : 30));
     status(`Baue Landschaft … (${left})`);
   }
+  if (world.city) {
+    // Haeuser rundum fertigstellen, der Rest folgt waehrend der Fahrt
+    const near = () => world.city.jobs.filter((j) => Math.hypot(j.x - bike.pos.x, j.z - bike.pos.z) < 900).length;
+    for (let n; (n = near()) > 0 || world.city.cur;) { world.city.update(bike.pos.x, bike.pos.z, 30); status(`Baue Häuser … (${n})`); await new Promise((r) => setTimeout(r, 0)); }
+  }
   if (!track) bike.placeAt(bike.pos.x, bike.surf ? bike.pos.y : world.terrain.ground(bike.pos.x, bike.pos.z).h, bike.pos.z, bike.yaw);
 
   // ---------- Spielzustand ----------
-  G = { renderer, scene, camera, rig, offset, world, bike, input, audio, hud, traffic, race, sky };
+  G = Object.assign(live, { renderer, scene, camera, rig, offset, world, bike, input, audio, hud, traffic, race, sky, abort, menu: R.menu, recenter: renderer.xr.isPresenting ? 3 : 0, paused: false, muted: false });
+  input.attach(offset);
+  applyGearbox();
   window.G = G;
   $('menu').hidden = true;
   $('ingame').hidden = false;
@@ -334,38 +481,22 @@ async function start() {
   audio.start();
   hud.message(race ? race.track.name : 'Freie Fahrt', race ? 'Mach dich bereit' : 'W/↑ Gas · A/D lenken · S Bremse', 3);
 
-  // VR-Knopf
-  const vrBtn = $('vr');
-  if (navigator.xr && await navigator.xr.isSessionSupported('immersive-vr').catch(() => false)) {
-    vrBtn.hidden = false;
-    vrBtn.onclick = async () => {
-      if (renderer.xr.isPresenting) { renderer.xr.getSession().end(); return; }
-      const session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor', 'bounded-floor'] });
-      await renderer.xr.setSession(session);
-    };
-  }
-  let needRecenter = false;
-  renderer.xr.addEventListener('sessionstart', () => { needRecenter = 3; vrBtn.textContent = 'VR beenden'; audio.start(); });
-  renderer.xr.addEventListener('sessionend', () => { vrBtn.textContent = 'In VR fahren'; offset.position.set(0, 0, 0); offset.rotation.set(0, 0, 0); });
-
   $('btn-menu').onclick = () => location.reload();
   $('btn-help').onclick = () => { $('help').hidden = !$('help').hidden; };
   $('help').onclick = () => { $('help').hidden = true; };
 
   // Maus-Umschauen (Desktop)
   let look = { yaw: 0, pitch: -0.06, drag: false };
-  renderer.domElement.addEventListener('pointerdown', (e) => { look.drag = true; renderer.domElement.setPointerCapture(e.pointerId); });
-  renderer.domElement.addEventListener('pointerup', () => { look.drag = false; });
+  renderer.domElement.addEventListener('pointerdown', (e) => { look.drag = true; renderer.domElement.setPointerCapture(e.pointerId); }, on);
+  renderer.domElement.addEventListener('pointerup', () => { look.drag = false; }, on);
   renderer.domElement.addEventListener('pointermove', (e) => {
     if (!look.drag) return;
     look.yaw = clamp(look.yaw - e.movementX * 0.004, -2.2, 2.2);
     look.pitch = clamp(look.pitch - e.movementY * 0.004, -1.0, 0.8);
-  });
-  renderer.domElement.addEventListener('dblclick', () => { look.yaw = 0; look.pitch = -0.06; });
+  }, on);
+  renderer.domElement.addEventListener('dblclick', () => { look.yaw = 0; look.pitch = -0.06; }, on);
 
   let camMode = 'cockpit';
-  let paused = false;
-  let muted = false;
   let tileCheck = 0;
   let lastSpeed = 0;
   let accel = 0, trip = 0, rumble = 0;
@@ -379,8 +510,15 @@ async function start() {
     const ev = inp.ev;
 
     if (ev.menu) location.reload();
-    if (ev.pause) { paused = !paused; hud.message(paused ? 'Pause' : 'Weiter', '', paused ? 9999 : 0.8); }
-    if (ev.mute) { muted = !muted; audio.setMuted(muted); }
+    if (ev.vrMenu && xr) {
+      if (R.menu.isOpen) R.resume();
+      else { G.paused = true; audio.setMuted(true); R.menu.open(offset, camera, 'main'); }
+    }
+    if (R.menu.isOpen) { R.menu.update(); if (G !== live) return; ev.respawn = ev.recenter = false; ev.shift = 0; }
+    if (ev.pause) { G.paused = !G.paused; hud.message(G.paused ? 'Pause' : 'Weiter', '', G.paused ? 9999 : 0.8); }
+    if (ev.mute) { G.muted = !G.muted; audio.setMuted(G.muted); }
+    const paused = G.paused;
+    if (ev.shift && !paused) bike.shift(ev.shift);
     if (ev.camera && !xr) camMode = camMode === 'cockpit' ? 'chase' : 'cockpit';
     if (ev.help) $('help').hidden = !$('help').hidden;
     if (ev.respawn) {
@@ -388,14 +526,15 @@ async function start() {
       else if (race) race.respawn();
       else respawnFree(world, bike);
     }
-    if (ev.recenter) { needRecenter = 1; input.barRef = null; }
+    if (ev.recenter) { G.recenter = 1; input.barRef = null; }
 
     if (!paused) {
       bike.update(dt, inp);
       if (inp.handlebar) model.userData.bars.rotation.y = -clamp(input.barAngle, -0.7, 0.7);
       for (const e of bike.events) {
-        audio.burst(e);
+        if (e !== 'shift') audio.burst(e);
         if (e === 'crash') { input.pulse('both', 1, 400); hud.message('Crash!', '', 1.2, '#ff6060'); }
+        else if (e === 'shift') input.pulse('left', 0.4, 35);
         else input.pulse('both', e === 'scrape' ? 0.3 : 0.7, e === 'scrape' ? 60 : 150);
       }
       bike.events.length = 0;
@@ -418,13 +557,13 @@ async function start() {
 
     // Kamera-Rig folgt dem Motorrad
     rig.position.copy(bike.pos);
-    const tilt = xr ? (settings.tilt ? 0.6 : 0) : camMode === 'cockpit' ? 0.55 : 0.25;
+    const tilt = camMode === 'chase' && !xr ? 0.25 : settings.cam === 'starr' ? 1 : xr ? (settings.cam === 'leicht' ? 0.6 : 0) : 0.55;
     rig.rotation.set(bike.pitch, bike.yaw, -bike.lean * tilt, 'YXZ');
     model.userData.showRider(camMode === 'chase' && !xr);
     if (xr) {
-      if (needRecenter) {
+      if (G.recenter) {
         // Ein paar Frames warten, bis eine Kopfpose existiert
-        if (typeof needRecenter === 'number' && needRecenter > 1) needRecenter--;
+        if (G.recenter > 1) G.recenter--;
         else {
           const hp = camera.position.clone();
           tmpE.setFromQuaternion(camera.quaternion, 'YXZ');
@@ -432,7 +571,7 @@ async function start() {
           offset.rotation.set(0, -headYaw, 0);
           tmpV.copy(hp).applyAxisAngle(new THREE.Vector3(0, 1, 0), -headYaw);
           offset.position.copy(EYE).sub(tmpV);
-          needRecenter = false;
+          G.recenter = 0;
         }
       }
     } else {
@@ -457,6 +596,8 @@ async function start() {
     }
     sky.follow(bike.pos, bike.forward);
 
+    world.city?.update(bike.pos.x, bike.pos.z, xr ? 2 : 4);
+
     // Nachladen
     tileCheck -= dt;
     if (tileCheck <= 0) {
@@ -466,10 +607,10 @@ async function start() {
     }
     world.terrain.update(bike.pos.x, bike.pos.z, xr ? 1 : 2);
 
-    audio.update(dt, bike.speed, paused ? 0 : inp.throttle, bike.air, !!bike.surf?.road.tunnel);
+    audio.update(dt, bike.speed, paused ? 0 : inp.throttle, bike.air, !!bike.surf?.road.tunnel, bike.box.manual ? bike.box : null);
     const road = bike.surf?.road;
     hud.update(dt, {
-      kmh: bike.kmh, gear: bike.speed < 0.5 && inp.throttle < 0.05 ? 'N' : String(audio.gear), rpm: audio.rpm,
+      kmh: bike.kmh, gear: bike.speed < 0.5 && inp.throttle < 0.05 && !bike.box.manual ? 'N' : String(audio.gear), rpm: audio.rpm,
       road: road ? (road.displayRef + (road.kind === 'link' && road.tags.destination ? ' → ' + road.tags.destination.split(';')[0] : '')).trim() : '',
       headlight: pal.headlight > 0, trip, offroad: bike.offroad, lean: bike.lean, yawRate: bike.yawRate, accel, xr, vignette: settings.vignette,
       ...(race ? race.status() : { raceTime: null }),
@@ -479,7 +620,7 @@ async function start() {
 }
 
 function spawnNear(world, x, z, bike) {
-  const nr = world.network.nearest(x, z, 6000, (r) => r.kind === 'motorway' || r.kind === 'raceway') || world.network.nearest(x, z, 6000);
+  const nr = world.network.nearest(x, z, 6000, (r) => r.kind === 'motorway' || r.kind === 'raceway' || (r.kind === 'street' && r.length > 40 && !r.tunnel)) || world.network.nearest(x, z, 6000);
   if (!nr) return false;
   const r = nr.road;
   const i = Math.min(nr.i, r.n - 2);
@@ -493,9 +634,10 @@ function respawnFree(world, bike) {
   const nr = world.network.nearest(bike.pos.x, bike.pos.z, 3000, null, bike.pos.y);
   if (!nr) return;
   const r = nr.road;
-  const p = world.network.pointAt(r, Math.min(nr.i, r.n - 2), nr.t, r.oneway ? r.laneOffset(0) : r.hw * 0.4);
   // Fahrtrichtung beibehalten, wenn Zweirichtungsstrasse
-  let yaw = Math.atan2(-p.tx, -p.tz);
+  const i = Math.min(nr.i, r.n - 2), f = bike.forward, back = !r.oneway && f.x * r.tx[i] + f.z * r.tz[i] < 0;
+  const p = world.network.pointAt(r, i, nr.t, r.oneway ? r.laneOffset(0) : r.hw * (back ? -0.4 : 0.4));
+  const yaw = Math.atan2(-p.tx, -p.tz) + (back ? Math.PI : 0);
   bike.placeAt(p.x, p.y, p.z, yaw);
 }
 

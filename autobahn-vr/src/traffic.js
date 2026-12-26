@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { clamp } from './util.js';
 import { colored, contactMaterial, mergeColored } from './style.js';
 
-const CAR_COLORS = [0xeceae4, 0x24262c, 0x9aa0a8, 0x2f5a94, 0xb23a30, 0x4a7358, 0xcfc4aa, 0x55626e, 0xdba23a, 0x79a9c4];
+export const CAR_COLORS = [0xeceae4, 0x24262c, 0x9aa0a8, 0x2f5a94, 0xb23a30, 0x4a7358, 0xcfc4aa, 0x55626e, 0xdba23a, 0x79a9c4];
 
 const box = (w, h, l, x, y, z, col) => colored(new THREE.BoxGeometry(w, h, l).translate(x, y, z), col);
 const DARK = 0x14161a, GLASS = 0x1c2631;
@@ -34,6 +34,14 @@ function carGeo({ k, glass, roof, tail }) {
   if (k !== 1) { const p = g.attributes.position; for (let i = 0; i < p.count; i++) if (p.getY(i) > 0.7) p.setY(i, 0.7 + (p.getY(i) - 0.7) * k + (k - 1)); }
   return g;
 }
+// Einfaches Auto fuer geparkte Fahrzeuge; low = Fernstufe mit rund 50 Dreiecken
+export function parkedGeo(low = false) {
+  const nar = (y) => (y > 0.92 ? 1 - 0.24 * Math.min(1, (y - 0.92) / 0.5) : 1);
+  return mergeColored([
+    prof([[-2.15, 0.3], [-2.25, 0.62], [-1.0, 0.93], [1.55, 0.97], [2.2, 0.92], [2.2, 0.3]], 1.8, 0, 0xffffff), prof([[-1.05, 0.9], [-0.3, 1.38], [1.3, 1.42], [1.95, 0.95]], 1.7, 0, GLASS, nar), prof([[-0.32, 1.36], [1.32, 1.4], [1.25, 1.46], [-0.2, 1.43]], 1.72, 0, 0xffffff, nar),
+    ...(low ? [] : [-1, 1]).flatMap((s) => [box(0.4, 0.11, 0.05, s * 0.62, 0.76, 2.2, 0x9a1d14), ...[-1.38, 1.36].map((z) => colored(new THREE.CylinderGeometry(0.33, 0.33, 0.24, 8).rotateZ(Math.PI / 2).translate(s * 0.82, 0.33, z), DARK))]),
+  ]);
+}
 function carLights() {
   return mergeColored([-1, 1].flatMap((s) => [box(0.46, 0.11, 0.06, s * 0.6, 0.78, 2.22, 0xff2414), box(0.4, 0.1, 0.08, s * 0.62, 0.66, -2.2, 0xfff2cc)]));
 }
@@ -54,8 +62,8 @@ export class Traffic {
     this.world = world;
     this.enabled = enabled;
     this.cars = [];
-    this.maxCars = 30;
-    this.maxTrucks = 10;
+    this.maxCars = world.city ? 40 : 30;
+    this.maxTrucks = world.city ? 4 : 10;
     const body = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, metalness: 0.15, roughness: 0.38 });
     const light = new THREE.MeshBasicMaterial({ vertexColors: true });
     this.sets = [
@@ -76,7 +84,73 @@ export class Traffic {
   // Autos, an denen man gerade vorbeifaehrt: [{ rel }]
   clear() { this.cars.length = 0; }
 
+  // --- Stadt: beide Richtungen, Abbiegen an Kreuzungen ---
+  _spawnCity(bike) {
+    if (this.cars.length >= this.maxCars) return;
+    const net = this.world.network, fwd = bike.forward, truck = Math.random() < 0.08 && this.cars.filter((c) => c.truck).length < this.maxTrucks;
+    for (let a = 0; a < 5; a++) {
+      const w = Math.random() * 6.28, d = 130 + Math.random() * 330, x = bike.pos.x + Math.cos(w) * d + fwd.x * 90, z = bike.pos.z + Math.sin(w) * d + fwd.z * 90;
+      const nr = net.nearest(x, z, 60, (r) => r.length > 25 && r.kind !== 'link' && (!truck || r.rank >= 2));
+      if (!nr) continue;
+      const r = nr.road, dir = r.oneway || Math.random() < 0.5 ? 1 : -1, s = dir > 0 ? r.s[nr.i] : r.length - r.s[nr.i], px = r.x[nr.i], pz = r.z[nr.i];
+      if (Math.hypot(px - bike.pos.x, pz - bike.pos.z) < 110 || this.cars.some((c) => Math.hypot(c.x - px, c.z - pz) < 18)) continue;
+      const c = { col: new THREE.Color(truck ? 0xe9e4d8 : CAR_COLORS[Math.floor(Math.random() * CAR_COLORS.length)]), road: r, s, i: nr.i, dir, lane: Math.floor(Math.random() * r.lanesPerDir), f: 0.85 + Math.random() * 0.25, speed: 6, desired: 10, truck, kind: Math.floor(Math.random() * 3), half: truck ? 7.4 : 2.3, hw: truck ? 1.3 : 0.95, x: px, y: 0, z: pz, yaw: 0, wait: 0, bx: 0, bz: 0, byaw: 0 };
+      this._plan(c); this.cars.push(c);
+      return;
+    }
+  }
+
+  // naechste Strasse am Ende vorab waehlen: meist geradeaus, sonst abbiegen
+  _plan(c) {
+    const r = c.road, end = c.dir > 0 ? r.nodes.length - 1 : 0, e = c.dir > 0 ? r.n - 1 : 0, dx = r.tx[e] * c.dir, dz = r.tz[e] * c.dir, opts = [];
+    for (const o of this.world.network.nodeOcc.get(r.nodes[end]) || []) {
+      if (!o.road.y || o.road.length < 8) continue;
+      const i = o.road.origDense[o.k];
+      for (const dir of o.road.oneway ? [1] : [1, -1]) {
+        if (dir > 0 ? o.k >= o.road.nodes.length - 1 : o.k === 0) continue;
+        const dot = (o.road.tx[i] * dx + o.road.tz[i] * dz) * dir;
+        if (dot < -0.75) continue; // nicht wenden
+        opts.push({ road: o.road, dir, i, dot, w: (dot > 0.8 ? 3 : 1) * (1 + (o.road.rank ?? 5)) });
+      }
+    }
+    let k = Math.random() * opts.reduce((s, o) => s + o.w, 0);
+    c.next = opts.find((o) => (k -= o.w) <= 0) || opts[0] || null;
+  }
+
+  _advanceCity(c) {
+    const n = c.next, over = c.s - c.road.length;
+    if (!n) return false;
+    const ox = c.x, oz = c.z, oy = c.yaw;
+    c.road = n.road; c.dir = n.dir; c.i = Math.min(n.i, n.road.n - 2); c.lane = Math.min(c.lane, n.road.lanesPerDir - 1);
+    c.s = over + (n.dir > 0 ? n.road.s[n.i] : n.road.length - n.road.s[n.i]);
+    const p = this.world.network.pointAt(c.road, c.i, 0, c.dir * c.road.laneOffset(c.lane)), y = Math.atan2(-p.tx * c.dir, -p.tz * c.dir);
+    // Versatz merken und weich abbauen, dadurch faehrt das Auto einen Bogen statt zu springen
+    c.bx = ox - p.x; c.bz = oz - p.z; c.byaw = Math.atan2(Math.sin(oy - y), Math.cos(oy - y));
+    this._plan(c);
+    return true;
+  }
+
+  // Tempo in der Stadt: Limit, Abbiegen, Hindernis voraus
+  _cityLimit(c, bike, dt) {
+    let lim = (c.road.limit / 3.6) * c.f;
+    const left = c.road.length - c.s;
+    if (left < 26 && (!c.next || c.next.dot < 0.85)) lim = Math.min(lim, 4.5 + Math.max(0, left - 6) * 0.35);
+    const fx = -Math.sin(c.yaw), fz = -Math.cos(c.yaw), reach = c.half + 5 + c.speed * 1.1;
+    c.wait = c.speed < 0.6 ? c.wait + dt : Math.max(0, c.wait - dt * 0.5);
+    const see = (x, y, z, half, v, yaw) => {
+      const dx = x - c.x, dz = z - c.z, al = dx * fx + dz * fz;
+      if (al < 0.5 || al > reach + half || Math.abs(dx * -fz + dz * fx) > 1.7 || Math.abs(y - c.y) > 3) return;
+      const co = Math.cos(yaw - c.yaw);
+      if (co < -0.5 || (co < 0.7 && c.wait > 2.5)) return; // Gegenverkehr; Patt an Kreuzungen nach kurzer Zeit aufloesen
+      lim = Math.min(lim, Math.max(0, v * Math.max(0, co)) + Math.max(0, al - c.half - half - 2) * 0.5);
+    };
+    for (const o of this.cars) if (o !== c && Math.abs(o.x - c.x) < 40 && Math.abs(o.z - c.z) < 40) see(o.x, o.y, o.z, o.half, o.speed, o.yaw);
+    see(bike.pos.x, bike.pos.y, bike.pos.z, 1.1, bike.speed, bike.yaw);
+    return lim;
+  }
+
   _spawn(bike) {
+    if (this.world.city) return this._spawnCity(bike);
     const net = this.world.network;
     const truck = this.cars.filter((c) => c.truck).length < this.maxTrucks && Math.random() < 0.3;
     if (!truck && this.cars.filter((c) => !c.truck).length >= this.maxCars) return;
@@ -128,14 +202,15 @@ export class Traffic {
     for (let k = this.cars.length - 1; k >= 0; k--) {
       const c = this.cars[k];
       // Folgeverhalten
-      let limit = c.desired;
-      for (const o of this.cars) {
+      const city = !!this.world.city;
+      let limit = city ? this._cityLimit(c, bike, dt) : c.desired;
+      if (!city) for (const o of this.cars) {
         if (o === c || o.road !== c.road || o.lane !== c.lane) continue;
         const gap = o.s - c.s - o.half - c.half;
         if (gap > 0 && gap < 45) limit = Math.min(limit, o.speed * clamp(gap / 30, 0.3, 1));
       }
       // Spieler vor dem Auto?
-      if (bike.surf && bike.surf.road === c.road) {
+      if (!city && bike.surf && bike.surf.road === c.road) {
         const ps = c.road.s[bike.surf.i];
         const laneOff = c.road.laneOffset(c.lane);
         const gap = ps - c.s - c.half - 1.2;
@@ -144,15 +219,19 @@ export class Traffic {
       c.speed += clamp(limit - c.speed, -6 * dt, 2.5 * dt);
       c.s += c.speed * dt;
       let ok = true;
-      while (c.s > c.road.length) { if (!this._next(c)) { ok = false; break; } }
-      const r = c.road;
-      while (c.i < r.n - 2 && r.s[c.i + 1] < c.s) c.i++;
-      while (c.i > 0 && r.s[c.i] > c.s) c.i--;
-      const t = clamp((c.s - r.s[c.i]) / (r.s[c.i + 1] - r.s[c.i] || 1), 0, 1);
-      const p = net.pointAt(r, c.i, t, r.laneOffset(c.lane));
-      c.x = p.x; c.y = p.y; c.z = p.z; c.yaw = Math.atan2(-p.tx, -p.tz); c.grade = net.gradeAt(r, c.i, t);
+      while (c.s > c.road.length) { if (!(city ? this._advanceCity(c) : this._next(c))) { ok = false; break; } }
+      const r = c.road, d = c.dir < 0 ? -1 : 1, along0 = d > 0 ? c.s : r.length - c.s;
+      while (c.i < r.n - 2 && r.s[c.i + 1] < along0) c.i++;
+      while (c.i > 0 && r.s[c.i] > along0) c.i--;
+      const t = clamp((along0 - r.s[c.i]) / (r.s[c.i + 1] - r.s[c.i] || 1), 0, 1);
+      const p = net.pointAt(r, c.i, t, d * r.laneOffset(c.lane));
+      c.x = p.x; c.y = p.y; c.z = p.z; c.yaw = Math.atan2(-p.tx * d, -p.tz * d); c.grade = d * net.gradeAt(r, c.i, t);
+      if (city) {
+        const k = Math.exp(-dt * (0.6 + c.speed * 0.28)); c.bx *= k; c.bz *= k; c.byaw *= k;
+        c.x += c.bx; c.z += c.bz; c.yaw += c.byaw;
+      }
       const dx = c.x - bike.pos.x, dz = c.z - bike.pos.z;
-      if (!ok || dx * dx + dz * dz > 2400 * 2400) { this.cars.splice(k, 1); continue; }
+      if (!ok || dx * dx + dz * dz > (city ? 620 : 2400) ** 2) { this.cars.splice(k, 1); continue; }
       if (dx * dx + dz * dz < 400) {
         const al = dx * bf.x + dz * bf.z, rel = Math.abs(bike.speed - c.speed * Math.cos(c.yaw - bike.yaw));
         if (c.al > 0 !== al > 0 && c.al !== undefined && rel > 6 && Math.abs(c.y - bike.pos.y) < 3) this.passes.push({ rel, truck: c.truck });

@@ -75,3 +75,48 @@ export function buildMockElements() {
   cached = els;
   return els;
 }
+
+// Kleine Teststadt: Raster mit Haeuserbloecken, Park, Fluss mit Bruecken, Ringstrasse, Unterfuehrung
+let cityCache = null;
+export function buildMockCity() {
+  if (cityCache) return cityCache;
+  const proj = new Projection(MOCK_ORIGIN.lat, MOCK_ORIGIN.lon), els = [];
+  let id = 5e6;
+  const g = ([x, z]) => { const p = proj.toLatLon(x, z); return { lat: p.lat, lon: p.lon }; };
+  const way = (nodes, pts, tags) => els.push({ type: 'way', id: id++, nodes, geometry: pts.map(g), tags });
+  const poly = (pts, tags) => { const n = pts.map(() => id++); way([...n, n[0]], [...pts, pts[0]], tags); };
+  const N = 9, S = 110, at = (i) => (i - N) * S + (i % 3 === 0 ? 12 : 0), nid = (i, j) => 9e6 + i * 100 + j, M = 2 * N;
+  const px = (i, j) => [at(i) + 14 * Math.sin(j * 0.7), at(j) + 10 * Math.sin(i * 0.6)];
+  const riverZ = at(13) + S / 2;
+  const cls = (k) => (k === N ? 'primary' : k % 4 === 1 ? 'secondary' : k % 2 ? 'tertiary' : 'residential');
+  for (let k = 0; k <= M; k++) {
+    // Nord-Sued, am Fluss als Bruecke (nur jede zweite), West-Ost durchgehend
+    for (const [a, b, br] of [[0, 13, 0], [13, 14, 1], [14, M, 0]]) {
+      if (br && k % 2 === 0) continue;
+      const J = []; for (let j = a; j <= b; j++) J.push(j);
+      way(J.map((j) => nid(k, j)), J.map((j) => px(k, j)), { highway: cls(k), name: `${k + 1}. Straße`, ...(k === N ? { lanes: '4' } : {}), ...(k % 8 === 2 ? { oneway: 'yes' } : {}), ...(br ? { bridge: 'yes', layer: '1' } : {}) });
+    }
+    const I = []; for (let i = 0; i <= M; i++) I.push(i);
+    way(I.map((i) => nid(i, k)), I.map((i) => px(i, k)), { highway: cls(k), name: `Querallee ${k + 1}`, maxspeed: k % 2 ? '50' : '30' });
+  }
+  const hs = (i, j, k) => { const v = Math.sin(i * 127.1 + j * 311.7 + k * 74.7) * 43758.5; return v - Math.floor(v); };
+  for (let i = 0; i < M; i++) for (let j = 0; j < M; j++) {
+    const [x0, z0] = px(i, j), [x1, z1] = px(i + 1, j + 1);
+    if (j === 13) continue;
+    if (i >= 4 && i < 7 && j >= 4 && j < 7) { for (let k = 0; k < 5; k++) els.push({ type: 'node', id: id++, tags: { natural: 'tree' }, ...g([x0 + 20 + hs(i, j, k) * 70, z0 + 20 + hs(j, i, k) * 70]) }); continue; }
+    const a = Math.max(x0, px(i, j + 1)[0]) + 9, b = Math.min(x1, px(i + 1, j)[0]) - 9, c = Math.max(z0, px(i + 1, j)[1]) + 9, d = Math.min(z1, px(i, j + 1)[1]) - 9;
+    if (Math.hypot(i - N, j - 8) > 7) { // Vorstadt: Einzelhaeuser
+      for (let u = 0; u < 3; u++) for (const v of [0, 1]) { const x = a + 6 + u * 28, z = v ? d - 14 : c + 4; poly([[x, z], [x + 13, z], [x + 13, z + 9 + hs(i, j, u) * 2], [x, z + 9 + hs(i, j, u) * 2]], { building: 'house', 'building:levels': '2' }); }
+      continue;
+    }
+    const D = 12, w = (b - a) / 4; // Blockrandbebauung
+    for (let u = 0; u < 4; u++) for (const v of [0, 1]) { const x = a + u * w, z = v ? d - D : c; poly([[x, z], [x + w, z], [x + w, z + D], [x, z + D]], { building: 'apartments', 'building:levels': String(4 + Math.floor(hs(i * 4 + u, j, v) * 3)) }); }
+    for (const x of [a, b - D]) poly([[x, c + D], [x + D, c + D], [x + D, d - D], [x, d - D]], { building: 'yes' });
+    if (hs(i, j, 9) > 0.86) poly([[a + 32, c + 26], [b - 32, c + 26], [b - 32, d - 26], [a + 32, d - 26]], { building: 'office', height: String(50 + Math.floor(hs(i, j, 5) * 70)) });
+  }
+  { const [a, c] = px(4, 4), [b, d] = px(7, 7); poly([[a + 6, c + 6], [b - 6, c + 6], [b - 6, d - 6], [a + 6, d - 6]], { leisure: 'park' }); }
+  // Fluss als Relation aus zwei Teilstuecken
+  const top = [], bot = []; for (let x = -1300; x <= 1300; x += 50) { top.push([x, riverZ - 24 + 8 * Math.sin(x / 170)]); bot.push([x, riverZ + 24 + 8 * Math.sin(x / 170)]); }
+  els.push({ type: 'relation', id: id++, tags: { natural: 'water', type: 'multipolygon' }, members: [{ type: 'way', role: 'outer', geometry: [...top, bot[bot.length - 1]].map(g) }, { type: 'way', role: 'outer', geometry: [top[0], ...bot].map(g) }] });
+  return (cityCache = els);
+}

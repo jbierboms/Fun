@@ -78,6 +78,7 @@
     <div class="sub">Mit dem Motorrad über echte Autobahnen – Kartendaten aus OpenStreetMap.</div>
     <div class="tabs">
       <button class="tab" data-mode="free">Freie Fahrt</button>
+      <button class="tab" data-mode="city">Stadt</button>
       <button class="tab" data-mode="race">Zeitrennen</button>
     </div>
     <div id="panel-free">
@@ -107,7 +108,8 @@
         <label class="row">Grafik <select id="gfx"><option value="niedrig">niedrig (ohne Schatten)</option><option value="mittel">mittel</option><option value="hoch">hoch</option></select></label>
         <label class="row">Vignette <select id="vignette"><option value="0">aus</option><option value="0.35">schwach</option><option value="0.6">mittel</option><option value="1">stark</option></select></label>
         <label class="row"><input type="checkbox" id="traffic"> Verkehr</label>
-        <label class="row"><input type="checkbox" id="tilt"> Kamera neigt sich in VR mit</label>
+        <label class="row">Schaltung <select id="gearbox"><option value="auto">Automatik</option><option value="manuell">von Hand</option></select></label>
+        <label class="row">Kamera <select id="cam"><option value="horizont">Horizont gerade</option><option value="leicht">neigt sich leicht</option><option value="starr">starr mit Motorrad</option></select></label>
         <label class="row">VR-Lenkung <input type="range" id="sens" min="0.4" max="1.6" step="0.05" style="flex:1"> <span id="sensv"></span></label>
       </div>
     </fieldset>
@@ -132,14 +134,15 @@
         <tr><td>W / ↑</td><td>Gas</td></tr>
         <tr><td>S / ↓ / Leertaste</td><td>Bremse</td></tr>
         <tr><td>A D / ← →</td><td>Lenken (Schräglage)</td></tr>
+        <tr><td>E · Q</td><td>Hoch- / runterschalten (Schaltung „von Hand“)</td></tr>
         <tr><td>C</td><td>Kamera: Cockpit / Verfolger</td></tr>
         <tr><td>Maus ziehen</td><td>Umschauen (Doppelklick = zurück)</td></tr>
         <tr><td>R</td><td>Zurück auf die Straße / Checkpoint / Neustart nach Ziel</td></tr>
         <tr><td>P · M · Esc</td><td>Pause · Ton aus · Menü</td></tr>
-        <tr><td>Gamepad</td><td>RT Gas · LT Bremse · linker Stick lenken · Y Kamera · X zurück</td></tr>
+        <tr><td>Gamepad</td><td>RT Gas · LT Bremse · linker Stick lenken · Y Kamera · X zurück · RB/LB schalten</td></tr>
         <tr><td>VR – Lenker</td><td>Beide Griff-Tasten halten = Lenker greifen (Haltung beim Greifen = geradeaus). <b>Langsam (unter ca. 25 km/h) wie Fahrrad:</b> Lenker nach rechts drehen → Rechtskurve. <b>Schneller mit Gegenlenken:</b> rechten Griff nach vorne drücken → Bike kippt nach rechts → Rechtskurve, Druck halten hält die Schräglage, Lenker gerade richtet auf. Rechte Hand tiefer nehmen hilft mit. Rechte Hand nach hinten drehen = Gas (oder rechter Trigger), linker Trigger = Bremse.</td></tr>
         <tr><td>VR – Stick</td><td>Linker Stick lenken · rechter Trigger Gas · linker Trigger Bremse</td></tr>
-        <tr><td>VR – Tasten</td><td>A/X = Ansicht zentrieren · B = zurück / Neustart · Y = Pause</td></tr>
+        <tr><td>VR – Tasten</td><td><b>Y oder Stick drücken = Menü</b> (Ort, Strecke, Motorrad, Kamera, Schaltung …) · B = zurück / Neustart · A/X = Ansicht zentrieren, bei Handschaltung A = hoch, X = runter (am Lenker auch Stick hoch/runter)</td></tr>
       </table>
     </div>
   </div>

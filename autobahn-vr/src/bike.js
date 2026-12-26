@@ -3,15 +3,17 @@ import * as THREE from 'three';
 import { clamp, damp, lerp, wrapAngle, segProject } from './util.js';
 import { barSteer, nextSteerMode, riderControl, stepLean, WB } from './dynamics.js';
 import { SPECS } from './specs.js';
+import { Gearbox } from './gearbox.js';
 
 const G = 9.81;
 const SUSP = 9; // Eigenfrequenz der Federung (rad/s)
 
 export class Bike {
-  constructor(world, model) {
+  constructor(world, model, { manual = false } = {}) {
     this.world = world;
     this.model = model;
     this.spec = SPECS[model.userData.type] || SPECS.sport;
+    this.box = new Gearbox(this.spec, manual);
     this.pos = new THREE.Vector3();
     this.yaw = 0;
     this.speed = 0;
@@ -42,7 +44,7 @@ export class Bike {
     this.yaw = yaw;
     this.speed = 0; this.lean = 0; this.vy = 0; this.air = false; this.grade = 0; this.pitch = 0;
     this.ls = { lean: 0, rate: 0, delta: 0, yawRate: 0 };
-    this.thr = 0; this.cs = 0; this.leanCmd = 0;
+    this.thr = 0; this.cs = 0; this.leanCmd = 0; this.box.gear = 1;
     this.surf = this.world.network.surface(x, z, y + 0.5);
   }
 
@@ -50,6 +52,11 @@ export class Bike {
     const s = this.world.network.surface(x, z, y, 0.15, this.surf?.road);
     if (s) return { h: s.h, surf: s };
     return { h: this.world.terrain.ground(x, z).h, surf: null };
+  }
+
+  shift(d) {
+    const r = this.box.shift(d, this.speed);
+    if (r) this.events.push(r);
   }
 
   crash(strength = 1) {
@@ -67,9 +74,11 @@ export class Bike {
     const want = this.frozen ? 0 : inp.throttle;
     const thr = (this.thr = damp(this.thr, want, want > this.thr ? 4.5 : 10, dt));
     // Unten begrenzt die Haftung, oben die Leistung; Luftwiderstand passend zur Hoechstgeschwindigkeit
-    let a = off ? thr * acc * Math.max(0, 1 - (v / 24) ** 2) : thr * Math.min(acc, power / Math.max(v, 1)) - (power / vmax ** 3) * v * v;
+    const man = this.box.manual;
+    const pull = man ? this.box.thrust(v, thr, dt) : thr * Math.min(acc, power / Math.max(v, 1));
+    let a = off ? Math.min(pull, thr * acc) * Math.max(0, 1 - (v / 24) ** 2) : pull - (power / vmax ** 3) * v * v;
     a -= inp.brake * this.spec.brake;
-    if (thr < 0.05) a -= 0.9 + v * 0.008;
+    if (man) a -= 0.15; else if (thr < 0.05) a -= 0.9 + v * 0.008;
     if (off) a -= 1.5 + 0.004 * v * v;
     if (this.frozen) a = -12;
     if (this.air) a = -0.002 * v * v;
@@ -124,6 +133,18 @@ export class Bike {
 
     // Leitplanken
     const prev = this.surf;
+    // Hauswaende und geparkte Autos (Stadt)
+    const wall = this.world.city && !this.air && !(prev && Math.abs(prev.lat) < prev.road.hw - 0.5) ? this.world.city.blocked(nx, nz) : null;
+    if (wall) {
+      let wy = Math.atan2(-wall.tx, -wall.tz);
+      if (Math.abs(wrapAngle(wy - this.yaw)) > Math.PI / 2) wy += Math.PI;
+      const dy = wrapAngle(wy - this.yaw), hard = Math.abs(Math.sin(dy)), sp = this.speed;
+      this.yaw = wrapAngle(this.yaw + dy * 0.7);
+      this.speed *= 1 - clamp(hard * 1.4, 0.05, 0.95);
+      this.ls.lean *= 0.5; this.ls.rate = 0; this.lean = this.ls.lean;
+      nx = px + wall.nx * 0.12; nz = pz + wall.nz * 0.12; // zurueck, leicht von der Wand weg
+      if (sp > 1.5) this.events.push(hard * sp > 7 ? 'crash' : hard > 0.15 ? 'bump' : 'scrape');
+    }
     let g = this._ground(nx, nz, py + 0.3);
     if (prev && !g.surf && !this.air) {
       const r = prev.road;

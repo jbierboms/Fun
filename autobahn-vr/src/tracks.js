@@ -19,6 +19,22 @@ export const PLACES = [
   { id: 'mock', name: 'Testgelände (offline, ohne Karte)', lat: MOCK_ORIGIN.lat, lon: MOCK_ORIGIN.lon, mock: true },
 ];
 
+export const CITIES = [
+  { id: 'berlin', name: 'Berlin – Siegessäule', lat: 52.5145, lon: 13.3501 },
+  { id: 'hamburg', name: 'Hamburg – Speicherstadt', lat: 53.5445, lon: 9.9950 },
+  { id: 'muenchen', name: 'München – Ludwigstraße', lat: 48.1480, lon: 11.5790 },
+  { id: 'koeln', name: 'Köln – Innenstadt', lat: 50.9380, lon: 6.9500 },
+  { id: 'frankfurt', name: 'Frankfurt – Bankenviertel', lat: 50.1120, lon: 8.6700 },
+  { id: 'wien', name: 'Wien – Ringstraße', lat: 48.2060, lon: 16.3640 },
+  { id: 'zuerich', name: 'Zürich – Bahnhofquai', lat: 47.3760, lon: 8.5430 },
+  { id: 'paris', name: 'Paris – Champs-Élysées', lat: 48.8725, lon: 2.2985 },
+  { id: 'rom', name: 'Rom – Kolosseum', lat: 41.8915, lon: 12.4920 },
+  { id: 'barcelona', name: 'Barcelona – Eixample', lat: 41.3925, lon: 2.1650 },
+  { id: 'newyork', name: 'New York – Midtown', lat: 40.7560, lon: -73.9840 },
+  { id: 'sf', name: 'San Francisco – Russian Hill', lat: 37.8020, lon: -122.4190 },
+  { id: 'mock', name: 'Teststadt (offline, ohne Karte)', lat: MOCK_ORIGIN.lat, lon: MOCK_ORIGIN.lon, mock: true },
+];
+
 const mp = new Projection(MOCK_ORIGIN.lat, MOCK_ORIGIN.lon);
 const mockAt = (s) => {
   const x = 600 * Math.sin(s / 2500) + 250 * Math.sin(s / 900) + 9;

@@ -8,6 +8,8 @@ const v3 = (hex) => { const c = new THREE.Color(hex); return `vec3(${c.r.toFixed
 
 // Muss vor dem ersten Rendern laufen (Farben werden als Konstanten in die Shader geschrieben).
 export function installStyle(p) {
+  // Beim Streckenwechsel ohne Neuladen duerfen keine Shader mit alten Farben wiederverwendet werden
+  THREE.Material.prototype.customProgramCacheKey = function () { return this.onBeforeCompile.toString() + p.label; };
   const C = THREE.ShaderChunk, s = new THREE.Vector3(...p.sun).normalize();
   C.haze = `
 #ifndef HAZE_GLSL

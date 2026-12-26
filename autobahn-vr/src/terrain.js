@@ -11,6 +11,7 @@ const TREE_RADIUS = 3;
 
 const C = (hex) => new THREE.Color(hex);
 const glsl = (hex) => { const c = C(hex); return `vec3(${c.r.toFixed(4)}, ${c.g.toFixed(4)}, ${c.b.toFixed(4)})`; };
+const PAVE = C(0x9a9285), YARD = C(0x7c8c55);
 const FOREST = C(0x43592c), EMBANK = C(0x7d9c4a), ROCK = C(0x857c70), SNOW = C(0xedf1f4);
 
 // Unregelmaessige Laubkugel
@@ -95,11 +96,11 @@ export class Terrain {
     // Felder im Shader: saubere Kanten, Saatreihen, Feldraine. aField = Anteil Feld am Boden.
     this.mat.onBeforeCompile = (sh) => {
       sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute float aField; attribute vec4 aTube; varying vec3 vWP; varying float vField; varying vec4 vTube;')
-        .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWP = (modelMatrix * vec4(transformed, 1.0)).xyz; vField = aField; vTube = aTube;');
+        .replace('#include <common>', '#include <common>\nattribute float aField; attribute vec4 aTube; attribute vec2 aCity; varying vec3 vWP; varying float vField; varying vec4 vTube; varying vec2 vCity;')
+        .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWP = (modelMatrix * vec4(transformed, 1.0)).xyz; vField = aField; vTube = aTube; vCity = aCity;');
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', `#include <common>
-varying vec3 vWP; varying float vField; varying vec4 vTube;
+varying vec3 vWP; varying float vField; varying vec4 vTube; varying vec2 vCity; float water = 0.0;
 float th(vec2 p){ vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float tn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
   return mix(mix(th(i), th(i+vec2(1,0)), f.x), mix(th(i+vec2(0,1)), th(i+vec2(1,1)), f.x), f.y); }
@@ -121,8 +122,16 @@ vec3 fieldCol(vec2 p){
         .replace('#include <color_fragment>', `#include <color_fragment>
 if ((abs(vTube.x) < 1.0 && vTube.y > -1.0 && vTube.y < 7.6) || (abs(vTube.z) < 1.0 && vTube.w > -1.0 && vTube.w < 7.6)) discard; // Tunnelroehre
 { diffuseColor.rgb = mix(diffuseColor.rgb, fieldCol(vWP.xz), smoothstep(0.35, 0.65, vField));
+  water = smoothstep(0.42, 0.58, vCity.y);
+  diffuseColor.rgb = mix(diffuseColor.rgb, ${glsl(0x7d9c4a)}, smoothstep(0.4, 0.6, vCity.x));
   float n = tn(vWP.xz / 38.0) * 0.55 + tn(vWP.xz / 8.0) * 0.3 + tn(vWP.xz / 1.3) * 0.15;
-  diffuseColor.rgb *= mix(vec3(0.84, 0.88, 0.9), vec3(1.14, 1.1, 1.0), n); }`);
+  diffuseColor.rgb *= mix(vec3(0.84, 0.88, 0.9), vec3(1.14, 1.1, 1.0), n);
+  diffuseColor.rgb = mix(diffuseColor.rgb, ${glsl(0x2f5a68)}, water); }`)
+        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+#ifdef USE_FOG
+if (water > 0.0) { vec3 V = normalize(vFogW); float fr = 0.12 + 0.88 * pow(1.0 - clamp(-V.y, 0.0, 1.0), 4.0);
+  totalEmissiveRadiance += hazeColor(vec3(V.x, abs(V.y) * 0.5 + 0.1 * (tn(vWP.xz * vec2(0.5, 1.3)) - 0.5), V.z)) * fr * water * 0.75; }
+#endif`);
     };
     const flat = { vertexColors: true, flatShading: true };
     this.treeMat = new THREE.MeshLambertMaterial(flat);
@@ -170,6 +179,11 @@ if ((abs(vTube.x) < 1.0 && vTube.y > -1.0 && vTube.y < 7.6) || (abs(vTube.z) < 1
 
   // Bodenfarbe je Eckpunkt; Rueckgabe = Feldanteil
   _colorAt(x, z, h, ny, w, out) {
+    if (this.world.city) { // zwischen den Haeusern: Pflaster und Hinterhofgruen
+      const g = fbm(x / 45 + 7, z / 45 - 3, 2);
+      out.copy(PAVE).lerp(YARD, Math.min(1, Math.max(0, (g - 0.42) * 6)));
+      return 0;
+    }
     const alt = h + this.world.base, sm = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
     const forest = Math.max(sm(0.535, 0.57, fbm(x / 900 + 31.7, z / 900 - 12.1, 4)), sm(1350, 1550, alt));
     const line = 1900 + fbm(x / 300, z / 300, 3) * 400;
@@ -194,11 +208,18 @@ if ((abs(vTube.x) < 1.0 && vTube.y > -1.0 && vTube.y < 7.6) || (abs(vTube.z) < 1
       VF[k] = this._colorAt(x0 + i * STEP, z0 + j * STEP, H[k], 1 / Math.hypot(1, gx, gz), W[k], tmp);
       VC[k * 3] = tmp.r; VC[k * 3 + 1] = tmp.g; VC[k * 3 + 2] = tmp.b;
     }
+    const city = this.world.city, areas = city ? city.areasIn(x0, z0, x0 + CHUNK, z0 + CHUNK) : null;
+    const VP = city ? new Float32Array(N * N * 2) : null, cty = new Float32Array(RES * RES * 6 * 2);
+    if (areas?.length) for (let k = 0; k < N * N; k++) {
+      const a = city.areaAt(areas, x0 + (k % N) * STEP, z0 + Math.floor(k / N) * STEP);
+      if (a) VP[k * 2 + (a.water ? 1 : 0)] = 1;
+    }
     let o = 0;
     const vert = (i, j) => {
       const k = j * N + i;
       pos[o * 3] = x0 + i * STEP; pos[o * 3 + 1] = H[k]; pos[o * 3 + 2] = z0 + j * STEP;
-      col[o * 3] = VC[k * 3]; col[o * 3 + 1] = VC[k * 3 + 1]; col[o * 3 + 2] = VC[k * 3 + 2]; fld[o++] = VF[k];
+      col[o * 3] = VC[k * 3]; col[o * 3 + 1] = VC[k * 3 + 1]; col[o * 3 + 2] = VC[k * 3 + 2]; if (VP) { cty[o * 2] = VP[k * 2]; cty[o * 2 + 1] = VP[k * 2 + 1]; }
+      fld[o++] = VF[k];
     };
     // Tunnel, die diese Kachel schneiden: je Dreieck bis zu zwei Roehren [Querlage/Breite, Hoehe ueber Fahrbahn]
     const net = this.world.network, tubes = net.roads.filter((r) => r.tunnel && r.y && r.bbox.maxX > x0 - 30 && r.bbox.minX < x0 + CHUNK + 30 && r.bbox.maxZ > z0 - 30 && r.bbox.minZ < z0 + CHUNK + 30);
@@ -229,6 +250,7 @@ if ((abs(vTube.x) < 1.0 && vTube.y > -1.0 && vTube.y < 7.6) || (abs(vTube.z) < 1
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
     g.setAttribute('aTube', new THREE.BufferAttribute(tube, 4));
+    g.setAttribute('aCity', new THREE.BufferAttribute(cty, 2));
     g.setAttribute('aField', new THREE.BufferAttribute(fld, 1));
     g.computeVertexNormals();
     g.computeBoundingSphere();
@@ -253,15 +275,25 @@ if ((abs(vTube.x) < 1.0 && vTube.y > -1.0 && vTube.y < 7.6) || (abs(vTube.z) < 1
       });
       return hit;
     };
-    const addTree = (x, z, list, s, col) => {
+    const addTree = (x, z, list, s, col, maxW = 0.02) => {
       const gr = this.ground(x, z);
-      if (gr.w > 0.02 || inTube(x, z, gr.h)) return;
+      if (gr.w > maxW || inTube(x, z, gr.h)) return;
       if (gr.h + this.world.base > (list === firs ? 2050 : 1500)) return;
       q.setFromEuler(e.set(0, rand() * 6.28, 0));
       m4.compose(p.set(x, gr.h - 0.3, z), q, sc.set(s, s * (0.8 + rand() * 0.5), s));
       list.push([m4.clone(), col]);
     };
-    for (let tz = 0; tz < CHUNK; tz += TS) for (let tx = 0; tx < CHUNK; tx += TS) {
+    if (city) { // Parkbaeume und einzeln kartierte Strassenbaeume
+      const leaf = () => new THREE.Color().setHSL(0.2 + rand() * 0.09, 0.44, 0.29 + rand() * 0.09);
+      const clear = (x, z, pad) => { let ok = !city.inBuilding(x, z); if (ok) net.forEachSeg(x, z, 14, (r, i) => { if (ok && !r.tunnel && net._proj(r, i, x, z).d2 < (r.hw + pad) ** 2) ok = false; }); return ok; };
+      if (areas.length) for (let tz = 0; tz < CHUNK; tz += 15) for (let tx = 0; tx < CHUNK; tx += 15) {
+        const x = x0 + tx + rand() * 15, z = z0 + tz + rand() * 15, r = rand(), a = city.areaAt(areas, x, z);
+        if (a && !a.water && !a.pitch && r < (a.wood ? 0.85 : 0.33) && clear(x, z, 4)) addTree(x, z, leafs, 0.8 + rand() * 0.7, leaf(), 2);
+      }
+      for (let i = Math.floor(x0 / 64); i < (x0 + CHUNK) / 64; i++) for (let j = Math.floor(z0 / 64); j < (z0 + CHUNK) / 64; j++)
+        for (const [x, z] of city.trees.get(i + ',' + j) || []) if (clear(x, z, 0.8)) addTree(x, z, leafs, 0.65 + rand() * 0.35, leaf(), 2);
+    }
+    if (!city) for (let tz = 0; tz < CHUNK; tz += TS) for (let tx = 0; tx < CHUNK; tx += TS) {
       const x = x0 + tx + rand() * TS, z = z0 + tz + rand() * TS;
       const forest = fbm(x / 900 + 31.7, z / 900 - 12.1, 4);
       const pr = forest > 0.56 ? 0.85 : forest > 0.5 ? 0.25 : 0.03;
@@ -279,7 +311,7 @@ if ((abs(vTube.x) < 1.0 && vTube.y > -1.0 && vTube.y < 7.6) || (abs(vTube.z) < 1
       const f = (A) => lerp(lerp(A[k], A[k + 1], a), lerp(A[k + N], A[k + N + 1], a), b);
       return [f(H), f(W)];
     };
-    for (let k = 0; k < 7000; k++) {
+    if (!city) for (let k = 0; k < 7000; k++) {
       const x = x0 + rand() * CHUNK, z = z0 + rand() * CHUNK, [h, w] = cell(x, z);
       if (w < 0.03 || w > 0.93 || h + this.world.base > 1900) continue;
       const bush = k % 40 === 0;
@@ -291,7 +323,7 @@ if ((abs(vTube.x) < 1.0 && vTube.y > -1.0 && vTube.y < 7.6) || (abs(vTube.z) < 1
 
     const houses = [];
     let church = null;
-    if (hash2(cx * 7 + 3, cz * 11 + 5) < 0.16) {
+    if (!city && hash2(cx * 7 + 3, cz * 11 + 5) < 0.16) {
       const vx = x0 + 120 + rand() * 270, vz = z0 + 120 + rand() * 270;
       let nearRoad = false;
       this.world.network.forEachSeg(vx, vz, 130, () => { nearRoad = true; });
@@ -358,7 +390,7 @@ if ((abs(vTube.x) < 1.0 && vTube.y > -1.0 && vTube.y < 7.6) || (abs(vTube.z) < 1
 
     // Windrad
     const rotors = [];
-    if (hash2(cx * 3 + 1, cz * 5 + 2) < 0.12) {
+    if (!city && hash2(cx * 3 + 1, cz * 5 + 2) < 0.12) {
       const x = x0 + 100 + rand() * 300, z = z0 + 100 + rand() * 300;
       const gr = this.ground(x, z);
       let nearRoad = false;

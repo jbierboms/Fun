@@ -20,6 +20,7 @@ Dann <http://localhost:8080> öffnen. Für VR muss die Seite über **HTTPS** ode
 
 ## Modi
 - **Freie Fahrt:** Startort wählen (Liste, Suche oder Koordinaten). Die Karte lädt während der Fahrt in 0,1°-Kacheln nach.
+- **Stadt:** Freies Fahren durch echte Städte (Liste oder Suche). Straßen, Gebäudeumrisse, Höhen, Parks und Wasser kommen aus OpenStreetMap, nachgeladen in 0,02°-Kacheln. Mit Verkehr, geparkten Autos, Laternen und festen Hauswänden. Keine Ampeln, überall Rechtsverkehr. „Teststadt“ läuft offline.
 - **Zeitrennen:** Feste Strecken mit Checkpoints, Countdown, Zwischenzeiten, Bestzeit und Ghost. Die Daten liegen in `localStorage`.
 
 ## Rennstrecken
@@ -38,20 +39,26 @@ Fahrleistung, Schräglagengrenze, Getriebe und Klang stehen in `src/specs.js`.
 ## Steuerung
 | | |
 |---|---|
-| Desktop | W/↑ Gas, S/↓ Bremse, A/D Lenken, C Kamera, R zurück auf die Straße, P Pause, M Ton |
-| Gamepad | RT Gas, LT Bremse, linker Stick lenken |
+| Desktop | W/↑ Gas, S/↓ Bremse, A/D Lenken, C Kamera, R zurück auf die Straße, E/Q hoch-/runterschalten, P Pause, M Ton |
+| Gamepad | RT Gas, LT Bremse, linker Stick lenken, RB/LB schalten |
 | VR-Lenker | Beide Griff-Tasten halten. Unter ca. 25 km/h wie Fahrrad: Lenker nach rechts drehen → Rechtskurve. Schneller mit Gegenlenken: rechten Griff nach vorne drücken → Schräglage rechts → Rechtskurve, Druck halten hält die Schräglage. Gewechselt wird bei geradem Lenker. Rechte Hand nach hinten drehen = Gas (oder rechter Trigger), linker Trigger = Bremse |
 | VR-Stick | Linker Stick lenken, rechter Trigger Gas, linker Trigger Bremse |
-| VR-Tasten | A/X Ansicht zentrieren, B zurück/Neustart, Y Pause |
+| VR-Menü | Y oder einen Stick drücken: Ort, Strecke, Motorrad, Kamera, Schaltung usw. wechseln, ohne VR zu verlassen. Bedienung mit Zeigen + Trigger oder Stick + A |
+| VR-Tasten | B zurück/Neustart, A/X Ansicht zentrieren. Bei Handschaltung: A hoch, X runter, am Lenker auch Stick hoch/runter |
+
+**Schaltung:** Automatik oder von Hand (`src/gearbox.js`) mit Schub je Gang, Begrenzer und Motorbremse. Zurückschalten, das den Motor überdrehen würde, wird verweigert.
+
+**Kamera:** Horizont gerade, leicht geneigt oder starr mit dem Motorrad (volle Schräglage; in VR kann das Übelkeit auslösen).
 
 ## Technik
 - three.js (über CDN-Importmap), WebXR, kein Build.
 - **Straßen:** Overpass-API (`motorway`, `trunk` und deren `_link`s), Antworten im Browser-Cache. Die Höhen berechnet `src/grade.js` für das ganze Netz auf einmal als Glättungsspline über Way-Grenzen hinweg; Brücken und Tunnel spannen sich zwischen ihren Enden, Kreuzungen bekommen lichte Höhe.
 - **Motorsound:** Synthese im AudioWorklet (`src/engine-dsp.js`): Zündimpulse je Zylinder laufen durch Krümmer- und Endrohr-Laufzeitleitungen, dazu Ansauggeräusch, Schubknallen, Schaltunterbrechung und Tunnelhall.
+- **Stadt:** `src/city.js` baut Häuser aus OSM-Umrissen in kleinen Schritten während der Fahrt; Fenster entstehen im Shader.
 - **Gelände:** Terrarium-Höhenkacheln (AWS Open Data). Low-Poly-Kacheln, entlang der Straßen eingeschnitten bzw. aufgeschüttet. Dazu prozedurale Felder, Wälder und Windräder.
 - **Physik:** Einspurmodell (`src/dynamics.js`): Schräglage als inverses Pendel, Querbeschleunigung aus Lenkwinkel und Tempo, Selbstlenkung des Vorderrads (richtet sich auf), Countersteering, max. ~54° Schräglage, Leitplanken mit Lücken an Auffahrten, Offroad-Bremse.
 - **Look:** `src/style.js` berechnet den Dunst für Himmel, Berge und Nebel mit derselben Funktion (glüht zur Sonne hin). Echte Schatten im Bereich um den Fahrer, eingebackene Verdeckung in den Modellen, Felder mit Saatreihen im Shader. Kein Post-Processing. Tageszeit-Farben in `src/sky.js`. Die Option **Grafik** regelt Schatten und Detailgrad.
 - **Tempogefühl:** Asphaltstruktur mit Quernähten, Staubfäden im Fahrtwind (`src/speedfx.js`), Windstöße beim Überholen, leichtes Vibrieren in den Controllern.
-- **Komfort:** horizontstabile Kamera, optionale Tunnel-Vignette bei Drehungen, Recenter.
+- **Komfort:** horizontstabile Kamera (Standard), optionale Tunnel-Vignette bei Drehungen, Recenter.
 
 Kartendaten © OpenStreetMap-Mitwirkende (ODbL).

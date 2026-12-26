@@ -5,7 +5,7 @@ import { clamp, damp } from './util.js';
 const DZ = (v, d = 0.12) => (Math.abs(v) < d ? 0 : (v - Math.sign(v) * d) / (1 - d));
 
 export class Input {
-  constructor(renderer, xrParent) {
+  constructor(renderer) {
     this.renderer = renderer;
     this.keys = new Set();
     this.edges = new Set();
@@ -18,6 +18,8 @@ export class Input {
     this.barRef = null;
     this.barAngle = 0;
     this.sensitivity = 1;
+    this.manual = false; // Handschaltung: A/X bzw. Stick schalten
+    this.menuPrev = {};
 
     addEventListener('keydown', (e) => {
       if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) return;
@@ -29,12 +31,11 @@ export class Input {
     addEventListener('blur', () => this.keys.clear());
 
     // VR-Controller
-    this.grips = [];
+    this.grips = []; this.ctrls = [];
     for (let i = 0; i < 2; i++) {
       const grip = renderer.xr.getControllerGrip(i);
-      xrParent.add(grip);
       const ctrl = renderer.xr.getController(i);
-      xrParent.add(ctrl);
+      this.ctrls.push(ctrl);
       const glove = makeGlove();
       grip.add(glove);
       grip.userData.glove = glove;
@@ -49,7 +50,30 @@ export class Input {
       });
       this.grips.push(grip);
     }
-    this.xrParent = xrParent;
+    this.xrParent = new THREE.Group();
+  }
+
+  // Haende in die Szene der aktuellen Fahrt haengen
+  attach(parent) {
+    this.xrParent = parent;
+    parent.add(...this.grips, ...this.ctrls);
+    this.barRef = null;
+  }
+
+  // Flanken fuer das Menue: Stick (mit Wiederholung), Trigger je Hand, A/X
+  menuEdges() {
+    const p = this.menuPrev, now = performance.now(), out = { x: 0, y: 0, ok: false, trig: {} };
+    let ax = 0, ay = 0;
+    for (const h of ['left', 'right']) {
+      const [x, y] = this._axes(h), t = this._btn(h, 0) > 0.6, a = this._btn(h, 4) > 0.5;
+      if (Math.abs(x) > Math.abs(ax)) ax = x; if (Math.abs(y) > Math.abs(ay)) ay = y;
+      out.trig[h] = t && !p['t' + h]; p['t' + h] = t;
+      if (a && !p['a' + h]) out.ok = true; p['a' + h] = a;
+    }
+    const dir = Math.abs(ay) > 0.6 && Math.abs(ay) >= Math.abs(ax) ? ['y', Math.sign(ay)] : Math.abs(ax) > 0.6 ? ['x', Math.sign(ax)] : null, k = dir ? dir.join() : '';
+    if (k && (k !== p.k || now > p.at)) { out[dir[0]] = dir[1]; p.at = now + (k !== p.k ? 420 : 160); }
+    p.k = k;
+    return out;
   }
 
   _btn(hand, idx) {
@@ -81,7 +105,7 @@ export class Input {
     const o = this.out;
     const k = this.keys;
     const xr = this.renderer.xr.isPresenting;
-    const ev = { respawn: false, recenter: false, camera: false, pause: false, menu: false, mute: false, help: false };
+    const ev = { respawn: false, recenter: false, camera: false, pause: false, menu: false, mute: false, help: false, vrMenu: false, shift: 0 };
 
     // --- Tastatur ---
     const up = k.has('KeyW') || k.has('ArrowUp');
@@ -98,6 +122,8 @@ export class Input {
     if (this.edges.has('Escape')) ev.menu = true;
     if (this.edges.has('KeyM')) ev.mute = true;
     if (this.edges.has('KeyH')) ev.help = true;
+    if (this.edges.has('KeyE')) ev.shift = 1;
+    if (this.edges.has('KeyQ')) ev.shift = -1;
     this.edges.clear();
 
     // --- Gamepad (Desktop) ---
@@ -114,6 +140,8 @@ export class Input {
         }
         if (this._edge('gp3', !!gp.buttons[3]?.pressed)) ev.camera = true;
         if (this._edge('gp2', !!gp.buttons[2]?.pressed)) ev.respawn = true;
+        if (this._edge('gp5', !!gp.buttons[5]?.pressed)) ev.shift = 1;
+        if (this._edge('gp4', !!gp.buttons[4]?.pressed)) ev.shift = -1;
         if (this._edge('gp9', !!gp.buttons[9]?.pressed)) ev.pause = true;
         break;
       }
@@ -168,11 +196,19 @@ export class Input {
           brake = Math.max(trigL, ry > 0.2 ? DZ(ry, 0.2) : 0);
         }
       }
-      if (this._edge('rA', this._btn('right', 4) > 0.5 && !o.handlebar)) ev.recenter = true;
+      const rA = this._edge('rA', this._btn('right', 4) > 0.5), lX = this._edge('lX', this._btn('left', 4) > 0.5);
+      if (this.manual) {
+        if (rA) ev.shift = 1;
+        if (lX) ev.shift = -1;
+        // Am Lenker geht auch der Stick: hoch / runter
+        const sy = o.handlebar ? [this._axes('left')[1], this._axes('right')[1]].reduce((a, b) => (Math.abs(b) > Math.abs(a) ? b : a)) : 0;
+        if (this._edge('sUp', sy < -0.6)) ev.shift = 1;
+        if (this._edge('sDn', sy > 0.6)) ev.shift = -1;
+      } else if ((rA && !o.handlebar) || lX) ev.recenter = true;
       if (this._edge('rB', this._btn('right', 5) > 0.5)) ev.respawn = true;
-      if (this._edge('lY', this._btn('left', 5) > 0.5)) ev.pause = true;
-      if (this._edge('lX', this._btn('left', 4) > 0.5)) ev.recenter = true;
-      if (this._edge('lStick', this._btn('left', 3) > 0.5)) ev.recenter = true;
+      // Menue: Y, Stick-Klick oder eine zusaetzliche Taste (Controller belegen das unterschiedlich)
+      const extra = (h) => { const b = this.hands[h]?.userData.source?.gamepad?.buttons; if (!b) return false; for (let i = 6; i < b.length; i++) if (b[i].pressed) return true; return false; };
+      if (this._edge('menu', this._btn('left', 5) > 0.5 || this._btn('left', 3) > 0.5 || this._btn('right', 3) > 0.5 || extra('left') || extra('right'))) ev.vrMenu = true;
     }
 
     o.throttle = clamp(throttle, 0, 1);
