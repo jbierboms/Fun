@@ -6,6 +6,7 @@ import { solveHeights } from './grade.js';
 const STEP = 6; // Meter zwischen Stuetzpunkten
 const CELL = 32;
 const LANE = 3.5;
+const RAIL = [[0.44, 0.0], [0.5, 0.075], [0.58, 0.075], [0.63, 0.015], [0.68, 0.075], [0.76, 0.075], [0.82, 0.0]]; // [Hoehe, Tiefe]
 
 export function makeRoadMaterial() {
   const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
@@ -20,14 +21,16 @@ export function makeRoadMaterial() {
 varying vec2 vRUV;
 varying vec4 vRoad;
 uniform float uGlow;
-float rhash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }`)
+float rhash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
+float rnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
+  return mix(mix(rhash(i), rhash(i+vec2(1,0)), f.x), mix(rhash(i+vec2(0,1)), rhash(i+vec2(1,1)), f.x), f.y); }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
 float lineMask = 0.0;
 {
   float kind = vRoad.w;
   float u = vRUV.x, v = vRUV.y;
   if (kind < 1.5) {
-    float lanes = vRoad.x, lm = vRoad.y;
+    float lanes = floor(vRoad.x + 0.5), lm = vRoad.y;
     float aa = fwidth(u) * 0.8 + 0.002;
     float av = fwidth(v) * 0.8 + 0.002;
     float rEdge = lm + lanes * ${LANE.toFixed(1)};
@@ -45,15 +48,15 @@ float lineMask = 0.0;
     }
     float laneF = fract((u - lm) / ${LANE.toFixed(1)});
     float track = smoothstep(0.08, 0.0, abs(laneF - 0.27)) + smoothstep(0.08, 0.0, abs(laneF - 0.73));
-    float n = rhash(floor(vec2(u * 3.0, v * 1.5)));
-    vec3 asph = vec3(0.21, 0.21, 0.225) * (0.92 + 0.12 * n) * (1.0 - 0.12 * track);
+    float n = 0.6 * rnoise(vec2(u * 0.9, v * 0.12)) + 0.4 * rnoise(vec2(u * 9.0, v * 5.0)) * (1.0 - smoothstep(0.1, 0.5, fwidth(v) * 5.0));
+    vec3 asph = vec3(0.185, 0.19, 0.21) * (0.92 + 0.12 * n) * (1.0 - 0.12 * track);
     if (u < lm - 0.3 || u > rEdge + 0.3) asph *= 1.12;
     diffuseColor.rgb = mix(asph, vec3(0.93, 0.93, 0.9), lineMask);
   } else if (kind > 2.5) {
     // Rennstrecke: x/z = Curb links/rechts, durchgezogene Randlinien, Gummiabrieb
     float W = vRoad.y * 2.0 + 3.0 * ${LANE.toFixed(1)}, e = min(u, W - u), k = u < W * 0.5 ? vRoad.x : vRoad.z;
     float aa = fwidth(u) * 0.8 + 0.002, av = fwidth(v) * 0.8 + 0.002;
-    float n = rhash(floor(vec2(u * 3.0, v * 1.5)));
+    float n = 0.6 * rnoise(vec2(u * 0.9, v * 0.12)) + 0.4 * rnoise(vec2(u * 9.0, v * 5.0)) * (1.0 - smoothstep(0.1, 0.5, fwidth(v) * 5.0));
     float c = (u - W * 0.5) / (W * 0.5);
     vec3 asph = vec3(0.17, 0.17, 0.18) * (0.93 + 0.1 * n) * (1.0 - 0.22 * exp(-c * c * 5.0));
     lineMask = 1.0 - smoothstep(0.09 - aa, 0.09 + aa, abs(e - vRoad.y));
@@ -64,10 +67,21 @@ float lineMask = 0.0;
     diffuseColor.rgb = mix(col, kc, on); lineMask *= 1.0 - on;
   } else {
     float n = rhash(floor(vec2(u * 2.0, v * 0.5)));
-    diffuseColor.rgb = vec3(0.55, 0.54, 0.52) * (0.9 + 0.1 * n);
+    diffuseColor.rgb = vec3(0.50, 0.485, 0.46) * (0.9 + 0.1 * n);
   }
 }`)
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(0.9, 0.92, 1.0) * lineMask * uGlow;');
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+totalEmissiveRadiance += vec3(0.9, 0.92, 1.0) * lineMask * uGlow;
+if (vRoad.w < 1.5 && vRoad.z < 0.0) { // Tunnel: warme Lichtinseln unter den Leuchten
+  float pool = 0.65 + 0.35 * cos(vRUV.y * 0.5236);
+  totalEmissiveRadiance += diffuseColor.rgb * vec3(0.95, 0.66, 0.38) * pool;
+}
+#ifdef USE_FOG
+if (vRoad.w < 1.5 || vRoad.w > 2.5) { // streifendes Licht auf dem Asphalt
+  vec3 V = normalize(vFogW); float fr = pow(1.0 - clamp(-V.y, 0.0, 1.0), 6.0);
+  totalEmissiveRadiance += hazeColor(vec3(V.x, 0.02, V.z)) * fr * 0.16;
+}
+#endif`);
   };
   return mat;
 }
@@ -430,7 +444,7 @@ export class RoadNetwork {
         const rx = -r.tz[i], rz = r.tx[i];
         const lx = x - rx * hw, lz = z - rz * hw, Rx = x + rx * hw, Rz = z + rz * hw;
         // 0,1: Oberflaeche
-        const i0 = race ? kerb[0][i] : r.lanes, i2 = race ? kerb[1][i] : r.rm;
+        const i0 = race ? kerb[0][i] : r.lanes, i2 = race ? kerb[1][i] : r.tunnel ? -1 : r.rm;
         v3(pos, lx, y, lz); uv.push(0, s); info.push(i0, r.lm, i2, kindSurf);
         v3(pos, Rx, y, Rz); uv.push(r.width, s); info.push(i0, r.lm, i2, kindSurf);
         // 2,3: linke Seite (unten aussen, oben)
@@ -464,6 +478,16 @@ export class RoadNetwork {
           for (const [o, h] of prof) v3(tunnelPos, r.x[i] + rx * o, r.y[i] + h, r.z[i] + rz * o);
         }
         const P = prof.length;
+        // Portale aus Beton, nur wo der Tunnel wirklich endet (nicht zwischen zwei Tunnel-Ways)
+        for (const e of [0, n - 1]) {
+          const id = r.nodes[e ? r.nodes.length - 1 : 0];
+          if ((this.nodeOcc.get(id) || []).some((o) => o.road !== r && o.road.tunnel)) continue;
+          const sh = new THREE.Shape([[-hw - 2.2, -1.5], [hw + 2.2, -1.5], [hw + 2.2, 7.4], [hw * 0.7, 8.9], [-hw * 0.7, 8.9], [-hw - 2.2, 7.4]].map(([a, b]) => new THREE.Vector2(a, b)));
+          sh.holes.push(new THREE.Path(prof.map(([a, b]) => new THREE.Vector2(a, b))));
+          const m = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: 1.6, bevelEnabled: false }).translate(0, 0, -0.8), mats.concrete);
+          m.position.set(r.x[e], r.y[e], r.z[e]); m.rotation.y = Math.atan2(-r.tx[e], -r.tz[e]); m.castShadow = m.receiveShadow = true;
+          this.group.add(m);
+        }
         for (let i = 0; i < n - 1; i++) for (let k = 0; k < P - 1; k++) {
           const a0 = tb + i * P + k, b0 = a0 + 1, a1 = a0 + P, b1 = b0 + P;
           tunnelIdx.push(b0, a0, a1, b0, a1, b1);
@@ -488,9 +512,9 @@ export class RoadNetwork {
           const off = (hw + 0.45) * side;
           const px = r.x[i] + rx * off, pz = r.z[i] + rz * off, y = r.y[i];
           const b = railPos.length / 3;
-          v3(railPos, px, y + 0.45, pz);
-          v3(railPos, px, y + 0.8, pz);
-          if (prev >= 0) railIdx.push(prev, b, prev + 1, b, b + 1, prev + 1);
+          // W-Profil
+          for (const [h, d] of RAIL) v3(railPos, px - rx * side * d, y + h, pz - rz * side * d);
+          if (prev >= 0) for (let q = 0; q < RAIL.length - 1; q++) railIdx.push(prev + q, b + q, prev + q + 1, b + q, b + q + 1, prev + q + 1);
           prev = b;
           if (i % 1 === 0) {
             const pb = postPos.length / 3;
@@ -547,6 +571,7 @@ export class RoadNetwork {
       g.computeBoundingSphere();
       const m = new THREE.Mesh(g, mat);
       m.matrixAutoUpdate = false;
+      m.receiveShadow = mat !== mats.tunnelLight; m.castShadow = m.receiveShadow;
       this.group.add(m);
       return m;
     };
@@ -566,6 +591,7 @@ export class RoadNetwork {
         pm.setMatrixAt(k, m4); rm.setMatrixAt(k, m4);
         rm.setColorAt(k, p.right ? orange : white);
       });
+      pm.castShadow = true;
       pm.computeBoundingSphere(); rm.computeBoundingSphere();
       this.group.add(pm, rm);
     }
@@ -578,7 +604,7 @@ export class RoadNetwork {
         m4.compose(new THREE.Vector3(p.x, (p.y0 + p.y1) / 2, p.z), q, new THREE.Vector3(p.w, p.y1 - p.y0, 1.6));
         im.setMatrixAt(k, m4);
       });
-      im.computeBoundingSphere();
+      im.computeBoundingSphere(); im.castShadow = im.receiveShadow = true;
       this.group.add(im);
     }
   }
@@ -754,6 +780,7 @@ function makeSign(sg, mats) {
     post.position.set(sx, 2.3, -0.12);
     g.add(post);
   }
+  g.traverse((m) => { m.castShadow = true; });
   g.position.set(sg.x, sg.y - 0.5, sg.z);
   g.rotation.y = sg.yaw;
   return g;

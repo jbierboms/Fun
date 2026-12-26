@@ -1,67 +1,54 @@
 // Einfacher KI-Verkehr auf den Richtungsfahrbahnen.
 import * as THREE from 'three';
 import { clamp } from './util.js';
+import { colored, contactMaterial, mergeColored } from './style.js';
 
-const CAR_COLORS = [0xe8e8ea, 0x1c1d22, 0x8a8f99, 0x2b4a8a, 0xa31f24, 0x3c6e47, 0xc9c2b0, 0x4e5a66, 0xe0a020, 0x6aa8d8];
+const CAR_COLORS = [0xeceae4, 0x24262c, 0x9aa0a8, 0x2f5a94, 0xb23a30, 0x4a7358, 0xcfc4aa, 0x55626e, 0xdba23a, 0x79a9c4];
 
-function box(w, h, l, x, y, z, col) {
-  const g = new THREE.BoxGeometry(w, h, l).translate(x, y, z).toNonIndexed();
-  const c = new THREE.Color(col);
-  const arr = new Float32Array(g.attributes.position.count * 3);
-  for (let i = 0; i < arr.length; i += 3) { arr[i] = c.r; arr[i + 1] = c.g; arr[i + 2] = c.b; }
-  g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
-  g.deleteAttribute('uv');
+const box = (w, h, l, x, y, z, col) => colored(new THREE.BoxGeometry(w, h, l).translate(x, y, z), col);
+const DARK = 0x14161a, GLASS = 0x1c2631;
+
+// Seitenprofil [z, y] auf Breite w; fn(y) verjuengt nach oben
+function prof(pts, w, bevel, col, fn = null) {
+  const g = new THREE.ExtrudeGeometry(new THREE.Shape(pts.map(([z, y]) => new THREE.Vector2(-z, y))), { depth: w - 2 * bevel, bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel, bevelOffset: -bevel, bevelSegments: 1 });
+  g.translate(0, 0, -(w - 2 * bevel) / 2).rotateY(Math.PI / 2);
+  if (fn) { const p = g.attributes.position; for (let i = 0; i < p.count; i++) p.setX(i, p.getX(i) * fn(p.getY(i), p.getZ(i))); }
+  return colored(g, col);
+}
+const wheel = (r, w, x, z) => [colored(new THREE.CylinderGeometry(r, r, w, 14).rotateZ(Math.PI / 2).translate(x, r, z), DARK), colored(new THREE.CylinderGeometry(r * 0.6, r * 0.6, w + 0.03, 10).rotateZ(Math.PI / 2).translate(x, r, z), 0x9aa0a8)];
+
+const KINDS = {
+  limousine: { k: 1, glass: [[-1.05, 0.9], [-0.3, 1.36], [0.75, 1.4], [1.6, 0.95]], roof: [[-0.32, 1.33], [0.78, 1.37], [0.72, 1.45], [-0.2, 1.42]], tail: 0.96 },
+  kombi: { k: 1.02, glass: [[-1.05, 0.9], [-0.3, 1.38], [1.7, 1.42], [2.1, 0.95]], roof: [[-0.32, 1.35], [1.78, 1.38], [1.74, 1.47], [-0.2, 1.44]], tail: 0.98 },
+  suv: { k: 1.16, glass: [[-0.95, 0.92], [-0.4, 1.36], [1.65, 1.4], [2.05, 0.95]], roof: [[-0.42, 1.33], [1.75, 1.36], [1.7, 1.46], [-0.3, 1.43]], tail: 1.0 },
+};
+function carGeo({ k, glass, roof, tail }) {
+  const nar = (y, z) => (y > 0.92 ? 1 - 0.24 * Math.min(1, (y - 0.92) / 0.5) : 1) * (1 - 0.1 * Math.max(0, Math.abs(z) - 1.7) / 0.55);
+  const g = mergeColored([
+    prof([[-2.2, 0.28], [-2.28, 0.55], [-2.12, 0.76], [-1.0, 0.93], [1.55, 0.97], [2.15, tail], [2.26, 0.7], [2.2, 0.3]], 1.84, 0.07, 0xffffff, nar),
+    prof(glass, 1.72, 0.03, GLASS, nar), prof(roof, 1.74, 0.03, 0xffffff, nar),
+    prof([[-2.0, 0.2], [-2.05, 0.34], [2.1, 0.34], [2.05, 0.2]], 1.78, 0, DARK),
+    box(0.9, 0.16, 0.06, 0, 0.5, -2.25, DARK), box(0.52, 0.12, 0.03, 0, 0.58, 2.26, 0xe8e8e8), box(0.52, 0.11, 0.03, 0, 0.42, -2.28, 0xe8e8e8),
+    ...[-1, 1].flatMap((s) => [box(0.16, 0.12, 0.1, s * 1.0, 0.98, -0.72, 0xffffff), ...[-1.38, 1.36].flatMap((z) => [colored(new THREE.CylinderGeometry(0.4, 0.4, 0.03, 16).rotateZ(Math.PI / 2).translate(s * 0.915, 0.36, z), DARK), ...wheel(0.335, 0.24, s * 0.82, z)])]),
+  ]);
+  if (k !== 1) { const p = g.attributes.position; for (let i = 0; i < p.count; i++) if (p.getY(i) > 0.7) p.setY(i, 0.7 + (p.getY(i) - 0.7) * k + (k - 1)); }
   return g;
 }
-function merge(list) {
-  let n = 0;
-  for (const g of list) n += g.attributes.position.count;
-  const out = new THREE.BufferGeometry();
-  const P = new Float32Array(n * 3), N = new Float32Array(n * 3), Cc = new Float32Array(n * 3);
-  let o = 0;
-  for (const g of list) {
-    P.set(g.attributes.position.array, o); N.set(g.attributes.normal.array, o); Cc.set(g.attributes.color.array, o);
-    o += g.attributes.position.array.length;
-  }
-  out.setAttribute('position', new THREE.BufferAttribute(P, 3));
-  out.setAttribute('normal', new THREE.BufferAttribute(N, 3));
-  out.setAttribute('color', new THREE.BufferAttribute(Cc, 3));
-  return out;
-}
-
-function carGeo() {
-  return merge([
-    box(2.1, 0.02, 4.9, 0, 0.04, 0, 0x000000),
-    box(1.82, 0.62, 4.4, 0, 0.6, 0, 0xffffff),
-    box(1.6, 0.5, 2.2, 0, 1.15, 0.25, 0x9aa0a8),
-    box(1.62, 0.42, 2.0, 0, 1.13, 0.25, 0x30343c),
-    box(0.25, 0.6, 0.6, -0.82, 0.32, -1.35, 0x111111), box(0.25, 0.6, 0.6, 0.82, 0.32, -1.35, 0x111111),
-    box(0.25, 0.6, 0.6, -0.82, 0.32, 1.35, 0x111111), box(0.25, 0.6, 0.6, 0.82, 0.32, 1.35, 0x111111),
-  ]);
-}
 function carLights() {
-  return merge([
-    box(0.45, 0.14, 0.05, -0.62, 0.75, 2.21, 0xff1a10), box(0.45, 0.14, 0.05, 0.62, 0.75, 2.21, 0xff1a10),
-    box(0.4, 0.12, 0.05, -0.6, 0.7, -2.21, 0xfff2c0), box(0.4, 0.12, 0.05, 0.6, 0.7, -2.21, 0xfff2c0),
-  ]);
+  return mergeColored([-1, 1].flatMap((s) => [box(0.46, 0.11, 0.06, s * 0.6, 0.78, 2.22, 0xff2414), box(0.4, 0.1, 0.08, s * 0.62, 0.66, -2.2, 0xfff2cc)]));
 }
 function truckGeo() {
-  return merge([
-    box(2.8, 0.02, 15.4, 0, 0.04, 0, 0x000000),
-    box(2.5, 2.9, 2.3, 0, 1.95, -6.4, 0xd0d4da),
-    box(2.3, 0.8, 1.2, 0, 2.6, -7.3, 0x2a3038),
-    box(2.55, 3.4, 12.2, 0, 2.5, 1.1, 0xffffff),
-    box(2.4, 0.4, 14.6, 0, 0.75, 0, 0x2a2a2a),
-    ...[-6.6, -2.5, 4.5, 5.8].flatMap((z) => [box(0.3, 1, 1, -1.15, 0.5, z, 0x111111), box(0.3, 1, 1, 1.15, 0.5, z, 0x111111)]),
+  return mergeColored([
+    prof([[-7.5, 0.55], [-7.55, 1.9], [-7.25, 3.0], [-6.7, 3.35], [-5.3, 3.75], [-5.3, 0.55]], 2.46, 0.08, 0xd8dce2),
+    prof([[-7.57, 1.75], [-7.32, 2.75], [-7.1, 2.75], [-7.3, 1.75]], 2.2, 0, GLASS), box(2.5, 0.75, 0.9, 0, 2.15, -6.55, GLASS), box(2.1, 0.7, 0.08, 0, 1.0, -7.56, DARK),
+    prof([[-5.0, 1.1], [-5.0, 3.95], [7.2, 3.95], [7.2, 1.1]], 2.55, 0.05, 0xffffff), box(2.2, 0.35, 12.0, 0, 0.92, 1.1, 0x33363c),
+    ...[-1, 1].flatMap((s) => [box(0.05, 0.6, 4.6, s * 1.2, 0.75, -0.2, 0xb8bdc4), box(0.12, 0.7, 0.3, s * 1.42, 2.3, -7.3, DARK), ...[-6.5, -3.4, 3.6, 4.8, 6.0].flatMap((z) => wheel(0.5, 0.34, s * 1.05, z))]),
+    box(2.4, 0.18, 0.1, 0, 0.62, 7.15, 0xc8ccd0),
   ]);
 }
 function truckLights() {
-  return merge([
-    box(0.3, 0.2, 0.05, -1.0, 1.1, 7.25, 0xff1a10), box(0.3, 0.2, 0.05, 1.0, 1.1, 7.25, 0xff1a10),
-    box(0.4, 0.2, 0.05, -0.9, 1.0, -7.56, 0xfff2c0), box(0.4, 0.2, 0.05, 0.9, 1.0, -7.56, 0xfff2c0),
-  ]);
+  return mergeColored([-1, 1].flatMap((s) => [box(0.4, 0.16, 0.05, s * 0.9, 0.86, 7.22, 0xff2414), box(0.1, 0.1, 0.05, s * 1.15, 3.8, 7.24, 0xff2414), box(0.42, 0.18, 0.08, s * 0.9, 0.78, -7.56, 0xfff2cc)]));
 }
-
 export class Traffic {
   constructor(world, { enabled = true } = {}) {
     this.world = world;
@@ -69,21 +56,17 @@ export class Traffic {
     this.cars = [];
     this.maxCars = 30;
     this.maxTrucks = 10;
-    const body = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+    const body = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, metalness: 0.15, roughness: 0.38 });
     const light = new THREE.MeshBasicMaterial({ vertexColors: true });
-    this.carMesh = new THREE.InstancedMesh(carGeo(), body, this.maxCars);
-    this.carLight = new THREE.InstancedMesh(carLights(), light, this.maxCars);
-    this.truckMesh = new THREE.InstancedMesh(truckGeo(), body, this.maxTrucks);
-    this.truckLight = new THREE.InstancedMesh(truckLights(), light, this.maxTrucks);
-    for (const m of [this.carMesh, this.carLight, this.truckMesh, this.truckLight]) {
-      m.frustumCulled = false;
-      m.count = 0;
-      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      world.scene.add(m);
-    }
-    const c = new THREE.Color();
-    for (let i = 0; i < this.maxCars; i++) this.carMesh.setColorAt(i, c.set(CAR_COLORS[i % CAR_COLORS.length]));
-    for (let i = 0; i < this.maxTrucks; i++) this.truckMesh.setColorAt(i, c.set([0xffffff, 0xdfe6ee, 0xe9dcc0, 0x9ab0c8][i % 4]));
+    this.sets = [
+      ...Object.values(KINDS).map((k) => [new THREE.InstancedMesh(carGeo(k), body, this.maxCars), new THREE.InstancedMesh(carLights(), light, this.maxCars)]),
+      [new THREE.InstancedMesh(truckGeo(), body, this.maxTrucks), new THREE.InstancedMesh(truckLights(), light, this.maxTrucks)],
+    ];
+    this.contact = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).translate(0, 0.04, 0), contactMaterial(), this.maxCars + this.maxTrucks);
+    const c = new THREE.Color(0xffffff);
+    for (const [m] of this.sets) { m.setColorAt(0, c); m.castShadow = m.receiveShadow = true; }
+    this.meshes = [...this.sets.flat(), this.contact];
+    for (const m of this.meshes) { m.frustumCulled = false; m.count = 0; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); world.scene.add(m); }
     this.spawnTimer = 0;
     this.hitCooldown = 0;
     this._m = new THREE.Matrix4(); this._q = new THREE.Quaternion(); this._e = new THREE.Euler(); this._p = new THREE.Vector3(); this._s = new THREE.Vector3(1, 1, 1);
@@ -112,7 +95,7 @@ export class Traffic {
       if (this.cars.some((c) => c.road === road && c.lane === lane && Math.abs(c.s - s) < 60)) continue;
       const desired = truck ? 22 + Math.random() * 3 : 27 + lane * 4 + Math.random() * 10;
       const col = new THREE.Color(truck ? [0xffffff, 0xdfe6ee, 0xe9dcc0, 0x9ab0c8][Math.floor(Math.random() * 4)] : CAR_COLORS[Math.floor(Math.random() * CAR_COLORS.length)]);
-      this.cars.push({ col, road, s, i: nr.i, lane, speed: desired, desired, truck, half: truck ? 7.4 : 2.3, hw: truck ? 1.3 : 0.95, x: 0, y: 0, z: 0, yaw: 0 });
+      this.cars.push({ col, road, s, i: nr.i, lane, speed: desired, desired, truck, kind: Math.floor(Math.random() * 3), half: truck ? 7.4 : 2.3, hw: truck ? 1.3 : 0.95, x: 0, y: 0, z: 0, yaw: 0 });
       return;
     }
   }
@@ -132,7 +115,7 @@ export class Traffic {
   }
 
   update(dt, bike) {
-    if (!this.enabled) { this.carMesh.count = this.truckMesh.count = this.carLight.count = this.truckLight.count = 0; return null; }
+    if (!this.enabled) return null;
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0) { this.spawnTimer = 0.4; if (this.cars.length < this.maxCars + this.maxTrucks) this._spawn(bike); }
     this.hitCooldown = Math.max(0, this.hitCooldown - dt);
@@ -164,7 +147,7 @@ export class Traffic {
       while (c.i > 0 && r.s[c.i] > c.s) c.i--;
       const t = clamp((c.s - r.s[c.i]) / (r.s[c.i + 1] - r.s[c.i] || 1), 0, 1);
       const p = net.pointAt(r, c.i, t, r.laneOffset(c.lane));
-      c.x = p.x; c.y = p.y; c.z = p.z; c.yaw = Math.atan2(-p.tx, -p.tz);
+      c.x = p.x; c.y = p.y; c.z = p.z; c.yaw = Math.atan2(-p.tx, -p.tz); c.grade = net.gradeAt(r, c.i, t);
       const dx = c.x - bike.pos.x, dz = c.z - bike.pos.z;
       if (!ok || dx * dx + dz * dz > 2400 * 2400) { this.cars.splice(k, 1); continue; }
       // Kollision
@@ -181,17 +164,15 @@ export class Traffic {
       }
     }
     // Instanzen schreiben
-    let ci = 0, ti = 0;
+    for (const m of this.meshes) m.count = 0;
     for (const c of this.cars) {
-      this._q.setFromEuler(this._e.set(0, c.yaw, 0));
-      this._m.compose(this._p.set(c.x, c.y, c.z), this._q, this._s);
-      if (c.truck) { this.truckMesh.setMatrixAt(ti, this._m); this.truckMesh.setColorAt(ti, c.col); this.truckLight.setMatrixAt(ti, this._m); ti++; }
-      else { this.carMesh.setMatrixAt(ci, this._m); this.carMesh.setColorAt(ci, c.col); this.carLight.setMatrixAt(ci, this._m); ci++; }
+      this._q.setFromEuler(this._e.set(Math.atan(c.grade || 0), c.yaw, 0));
+      this._m.compose(this._p.set(c.x, c.y, c.z), this._q, this._s.set(1, 1, 1));
+      const [m, l] = this.sets[c.truck ? 3 : c.kind];
+      m.setColorAt(m.count, c.col); m.setMatrixAt(m.count++, this._m); l.setMatrixAt(l.count++, this._m);
+      this._m.compose(this._p, this._q, this._s.set(c.truck ? 3.6 : 2.7, 1, c.truck ? 16.8 : 5.6)); this.contact.setMatrixAt(this.contact.count++, this._m);
     }
-    this.carMesh.count = this.carLight.count = ci;
-    this.truckMesh.count = this.truckLight.count = ti;
-    for (const m of [this.carMesh, this.carLight, this.truckMesh, this.truckLight]) m.instanceMatrix.needsUpdate = true;
-    this.carMesh.instanceColor.needsUpdate = true; this.truckMesh.instanceColor.needsUpdate = true;
+    for (const m of this.meshes) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
     return hit;
   }
 }

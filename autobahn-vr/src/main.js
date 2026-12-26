@@ -24,7 +24,7 @@ const params = new URLSearchParams(location.search);
 
 // ---------- Einstellungen ----------
 const SETTINGS_KEY = 'avr-settings';
-const defaults = { mode: 'free', place: 'fra', track: 'avus', palette: 'abend', traffic: true, vignette: 0.6, tilt: false, sens: 1, livery: 'rot', bike: 'sport', custom: null };
+const defaults = { mode: 'free', place: 'fra', track: 'avus', palette: 'abend', traffic: true, vignette: 0.6, tilt: false, gfx: 'mittel', sens: 1, livery: 'rot', bike: 'sport', custom: null };
 let settings = { ...defaults };
 try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}')); } catch { /* egal */ }
 const save = () => localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
@@ -74,6 +74,7 @@ function setupMenu() {
   bk.onchange = bkOut; bkOut();
   $('traffic').checked = settings.traffic;
   $('tilt').checked = settings.tilt;
+  $('gfx').value = settings.gfx;
   $('vignette').value = String(settings.vignette);
   $('sens').value = String(settings.sens);
   const sensOut = () => { $('sensv').textContent = Math.round(parseFloat($('sens').value) * 100) + ' %'; };
@@ -120,6 +121,7 @@ function setupMenu() {
     settings.bike = $('bike').value;
     settings.traffic = $('traffic').checked;
     settings.tilt = $('tilt').checked;
+    settings.gfx = $('gfx').value;
     settings.vignette = parseFloat($('vignette').value);
     settings.sens = parseFloat($('sens').value);
     save();
@@ -170,9 +172,9 @@ async function start() {
   const roadMat = makeRoadMaterial();
   const mats = {
     road: roadMat,
-    tunnel: new THREE.MeshLambertMaterial({ color: 0x8a8c90, side: THREE.DoubleSide }),
+    tunnel: new THREE.MeshLambertMaterial({ color: 0x8a8c90, emissive: 0x4a3420, side: THREE.DoubleSide }),
     tunnelLight: new THREE.MeshBasicMaterial({ color: 0xffe2a0 }),
-    rail: new THREE.MeshLambertMaterial({ color: 0xc4c8cc, side: THREE.DoubleSide }),
+    rail: new THREE.MeshStandardMaterial({ color: 0xb9bfc4, metalness: 0.55, roughness: 0.5, side: THREE.DoubleSide }),
     post: new THREE.MeshLambertMaterial({ color: 0x6d7075, side: THREE.DoubleSide }),
     concrete: new THREE.MeshLambertMaterial({ color: 0x9a9890, flatShading: true }),
     postWhite: new THREE.MeshLambertMaterial({ vertexColors: true }),
@@ -180,6 +182,10 @@ async function start() {
   };
   const pal = sky.apply(settings.palette, { roadMat });
   renderer.toneMappingExposure = pal.exposure ?? 1;
+  const shadowSize = { niedrig: 0, mittel: 2048, hoch: 4096 }[settings.gfx] ?? 2048;
+  renderer.shadowMap.enabled = shadowSize > 0;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  sky.enableShadows(shadowSize);
   // Umgebungs-Licht fuer glaenzende Materialien (aus dem Himmel)
   {
     const pm = new THREE.PMREMGenerator(renderer);
@@ -189,7 +195,7 @@ async function start() {
     const groundM = new THREE.Mesh(new THREE.SphereGeometry(4000, 16, 8, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), groundMat);
     envScene.add(groundM);
     scene.environment = pm.fromScene(envScene, 0, 1, 6000).texture;
-    scene.environmentIntensity = settings.palette === 'nacht' ? 0.35 : 0.9;
+    scene.environmentIntensity = pal.env;
     pm.dispose();
   }
 
@@ -200,7 +206,7 @@ async function start() {
   await elev.ensure(origin.lat - 0.01, origin.lon - 0.01, origin.lat + 0.01, origin.lon + 0.01);
   const base = elev.at(origin.lat, origin.lon);
   const world = {
-    proj, elev, base, scene, mats,
+    proj, elev, base, scene, mats, pal, gfx: settings.gfx,
     rawHeight: (x, z) => { const g = proj.toLatLon(x, z); return elev.at(g.lat, g.lon) - base; },
   };
   world.network = new RoadNetwork(world);
@@ -406,7 +412,7 @@ async function start() {
     rig.position.copy(bike.pos);
     const tilt = xr ? (settings.tilt ? 0.6 : 0) : camMode === 'cockpit' ? 0.55 : 0.25;
     rig.rotation.set(bike.pitch, bike.yaw, -bike.lean * tilt, 'YXZ');
-    model.userData.rider.visible = camMode === 'chase' && !xr;
+    model.userData.showRider(camMode === 'chase' && !xr);
     if (xr) {
       if (needRecenter) {
         // Ein paar Frames warten, bis eine Kopfpose existiert
@@ -428,7 +434,7 @@ async function start() {
         camera.position.copy(G.debugCam);
         camera.lookAt(bike.pos.x, bike.pos.y + 0.75, bike.pos.z);
         camera.fov = 40;
-        model.userData.rider.visible = !!G.debugRider;
+        model.userData.showRider(!!G.debugRider);
       } else if (camMode === 'cockpit') {
         camera.position.copy(EYE);
         camera.rotation.set(look.pitch, look.yaw, 0, 'YXZ');
@@ -441,7 +447,7 @@ async function start() {
       if (bike.shake > 0) { camera.position.x += (Math.random() - 0.5) * bike.shake * 0.2; camera.position.y += (Math.random() - 0.5) * bike.shake * 0.2; }
       camera.updateProjectionMatrix();
     }
-    sky.follow(bike.pos);
+    sky.follow(bike.pos, bike.forward);
 
     // Nachladen
     tileCheck -= dt;

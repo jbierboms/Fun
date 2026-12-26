@@ -219,5 +219,6 @@ export function buildDecor(world, src) {
     b.rotation.y = -s * Math.PI / 2; b.position.set(-s * 0.12, 0.75, 0); g.add(b); box(g, 0.2, 2.2, 12.1, dark, 0, 0.35, 0); put(g, q);
   }
   mergeStatic(grp);
+  grp.traverse((m) => { if (m.isMesh) { m.castShadow = !m.material.polygonOffset; m.receiveShadow = true; } });
   return grp;
 }

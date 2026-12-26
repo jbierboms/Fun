@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { SPECS } from './specs.js';
 import { mergeStatic } from './merge.js';
+import { contactMaterial, creased } from './style.js';
 
 const std = (c, metal, rough, o = {}) => new THREE.MeshStandardMaterial({ color: c, metalness: metal, roughness: rough, ...o });
 const lacquer = (c) => new THREE.MeshPhysicalMaterial({ color: c, metalness: 0.45, roughness: 0.38, clearcoat: 1, clearcoatRoughness: 0.06 });
@@ -30,8 +31,7 @@ function profile(pts, w, bevel, smooth = true) {
   });
   g.translate(0, 0, -depth / 2);
   g.rotateY(Math.PI / 2);
-  g.computeVertexNormals();
-  return g;
+  return creased(g);
 }
 
 // Breite entlang der Laenge veraendern (spitze Nase, schmales Heck)
@@ -39,8 +39,7 @@ function taper(geo, fn) {
   const p = geo.attributes.position;
   for (let i = 0; i < p.count; i++) p.setX(i, p.getX(i) * fn(p.getZ(i), p.getY(i)));
   p.needsUpdate = true;
-  geo.computeVertexNormals();
-  return geo;
+  return creased(geo);
 }
 const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const noseTaper = (z, y) => (0.42 + 0.58 * ss(-1.13, -0.62, z)) * (1 - 0.18 * ss(0.9, 1.15, y));
@@ -457,9 +456,7 @@ export function buildBikeModel(livery = 'rot', { ghost = false, type = 'sport' }
 
   // Schatten (Blob)
   if (!ghost) {
-    const sh = new THREE.Mesh(new THREE.CircleGeometry(1, 24).rotateX(-Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.4, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
-    sh.scale.set(0.42, 1, 1.15);
+    const sh = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 2.6).rotateX(-Math.PI / 2), contactMaterial());
     sh.position.y = 0.03;
     sh.renderOrder = 1;
     g.add(sh);
@@ -498,6 +495,7 @@ export function buildBikeModel(livery = 'rot', { ghost = false, type = 'sport' }
   }
   g.add(rider);
 
+  for (const m of rider.children) m.material = m.material === K.M.black ? suit : m.material;
   mergeStatic(g, [bars, rider, ...K.wheels.map((w) => w.w)]);
 
   const dashAnchor = new THREE.Group();
@@ -505,6 +503,9 @@ export function buildBikeModel(livery = 'rot', { ghost = false, type = 'sport' }
   dashAnchor.rotation.x = dash.rot;
   dash.parent.add(dashAnchor);
 
-  g.userData = { bars, rider, dashAnchor, wheels: K.wheels, type, materials: K.M };
+  g.traverse((m) => { if (m.isMesh) m.castShadow = !m.material.transparent; });
+  // In der Cockpitsicht ist der Fahrer unsichtbar, wirft aber weiter Schatten
+  const showRider = (on) => { for (const m of rider.children) { m.material.colorWrite = on; m.material.depthWrite = on; } };
+  g.userData = { bars, rider, showRider, dashAnchor, wheels: K.wheels, type, materials: K.M };
   return g;
 }
