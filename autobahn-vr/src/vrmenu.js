@@ -46,6 +46,7 @@ export class VrMenu {
       this.mesh.renderOrder = 1001; this.mesh.frustumCulled = false; this.group.add(this.mesh);
     }
     this.sel = Math.min(this.sel, items.length - 1);
+    this.col = this.col || 0;
     const x = c.getContext('2d'); x.clearRect(0, 0, W, H);
     x.fillStyle = 'rgba(16,13,34,0.94)'; roundRect(x, 4, 4, W - 8, H - 8, 40); x.fill();
     x.strokeStyle = 'rgba(255,255,255,0.18)'; x.lineWidth = 3; x.stroke();
@@ -53,9 +54,17 @@ export class VrMenu {
     const fit = (t, w) => { while (t.length > 3 && x.measureText(t).width > w) t = t.slice(0, -2) + '…'; return t; };
     items.forEach((it, i) => {
       const y = HEAD + i * ROW, on = i === this.sel;
+      if (it.keys) {
+        const w = (W - 64) / it.keys.length, col = Math.min(this.col, it.keys.length - 1);
+        x.textAlign = 'center'; x.font = `700 40px ${FONT}`;
+        it.keys.forEach(([t], q) => { x.fillStyle = on && q === col ? '#ff7a3c' : 'rgba(255,255,255,0.1)'; roundRect(x, 32 + q * w + 4, y + 5, w - 8, ROW - 10, 14); x.fill(); x.fillStyle = '#f2f0ff'; x.fillText(t, 32 + (q + 0.5) * w, y + ROW / 2); });
+        return;
+      }
+      if (it.field) { x.fillStyle = 'rgba(0,0,0,0.45)'; roundRect(x, 32, y + 4, W - 64, ROW - 8, 14); x.fill(); x.textAlign = 'left'; x.font = `600 42px ${FONT}`; x.fillStyle = it.value() ? '#ffffff' : '#8d88b4'; x.fillText(fit(it.value() ? it.value() + '|' : it.field, W - 130), 56, y + ROW / 2); return; }
       if (on) { x.fillStyle = it.go ? '#ff7a3c' : 'rgba(110,190,255,0.28)'; roundRect(x, 32, y + 4, W - 64, ROW - 8, 20); x.fill(); }
       x.font = `${it.go ? 800 : 600} 40px ${FONT}`; x.fillStyle = '#f2f0ff'; x.textAlign = 'left';
-      x.fillText(fit(it.label, it.step ? 380 : W - 130), 60, y + ROW / 2);
+      x.fillText(fit(it.label, it.step ? 380 : W - 130), 60, y + ROW / 2 - (it.sub ? 15 : 0));
+      if (it.sub) { x.font = `500 26px ${FONT}`; x.fillStyle = '#b9b3dc'; x.fillText(fit(it.sub, W - 130), 60, y + ROW / 2 + 23); }
       if (it.step) {
         x.fillStyle = on ? '#ffffff' : '#a9a4cc'; x.font = `700 44px ${FONT}`; x.textAlign = 'center';
         x.fillText('‹', 478, y + ROW / 2); x.fillText('›', W - 66, y + ROW / 2);
@@ -71,7 +80,11 @@ export class VrMenu {
     const it = this.items[this.sel];
     if (!it) return;
     this.note = '';
-    if (it.step) it.step(dir || 1); else if (!dir) it.run(); else return;
+    if (it.field) return;
+    if (it.keys) {
+      if (dir) { this.col = (Math.min(this.col, it.keys.length - 1) + dir + it.keys.length) % it.keys.length; this.draw(); return; }
+      it.keys[Math.min(this.col, it.keys.length - 1)][1]();
+    } else if (it.step) it.step(dir || 1); else if (!dir) it.run(); else return;
     this.input.pulse('both', 0.25, 20);
     if (this.isOpen) this.draw();
   }
@@ -94,11 +107,11 @@ export class VrMenu {
     this.dot.visible = !!hover;
     if (hover) {
       this.dot.position.set((hover.h.uv.x - 0.5) * W * M, (hover.h.uv.y - 0.5) * this.H * M, 0.004);
-      const i = Math.floor(((1 - hover.h.uv.y) * this.H - HEAD) / ROW), key = i + hover.hand;
+      const i = Math.floor(((1 - hover.h.uv.y) * this.H - HEAD) / ROW), K = this.items[i]?.keys, q = K ? Math.max(0, Math.min(K.length - 1, Math.floor(((hover.h.uv.x * W - 32) / (W - 64)) * K.length))) : -1, key = i + hover.hand + q;
       if (i >= 0 && i < this.items.length) {
         // nur bei Bewegung uebernehmen, damit der Stick nicht gegen den Zeiger kaempft
-        if (key !== this.lastHover) { this.lastHover = key; if (i !== this.sel) { this.sel = i; this.draw(); } }
-        if (e.trig[hover.hand]) { this.sel = i; this._act(this.items[i].step ? (hover.h.uv.x * W < (478 + W - 66) / 2 ? -1 : 1) : 0); return; }
+        if (key !== this.lastHover) { this.lastHover = key; if (i !== this.sel || (K && q !== this.col)) { this.sel = i; if (K) this.col = q; this.draw(); } }
+        if (e.trig[hover.hand]) { this.sel = i; if (K) this.col = q; this._act(this.items[i].step ? (hover.h.uv.x * W < (478 + W - 66) / 2 ? -1 : 1) : 0); return; }
       }
     }
     if (e.y) { this.sel = (this.sel + e.y + this.items.length) % this.items.length; this.draw(); }

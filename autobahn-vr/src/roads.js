@@ -1,13 +1,14 @@
 // Strassennetz: OSM-Ways -> geglaettete, befahrbare Fahrbahnen mit Hoehen, Leitplanken, Bruecken, Tunneln.
 import * as THREE from 'three';
-import { segProject, lerp } from './util.js';
+import { clamp, segProject, lerp } from './util.js';
 import { solveHeights } from './grade.js';
 
-const STEP = 6; // Meter zwischen Stuetzpunkten
+const STEP = 6, STEP_CITY = 5; // Meter zwischen Stuetzpunkten
 const CELL = 32;
 // Stadtstrassen: [Rang, Spurbreite, Fahrstreifen, Tempo km/h]
 const STREET = { trunk: [5, 3.4, 4, 60], primary: [4, 3.3, 2, 50], secondary: [3, 3.2, 2, 50], tertiary: [2, 3.1, 2, 50], unclassified: [1, 2.8, 2, 30], residential: [1, 2.8, 2, 30], living_street: [0, 2.6, 2, 15] };
 const WALK = 3.6; // Gehweg samt Parkstreifen
+const WALK_Y = -0.08; // Gehwege liegen knapp unter der Fahrbahn, damit querende Strassen sie verdecken
 const LANE = 3.5;
 const RAIL = [[0.44, 0.0], [0.5, 0.075], [0.58, 0.075], [0.63, 0.015], [0.68, 0.075], [0.76, 0.075], [0.82, 0.0]]; // [Hoehe, Tiefe]
 
@@ -178,8 +179,12 @@ function resample(pts, step) {
   return { out, L };
 }
 
+const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const BLEND = 7; // m neben der Fahrbahn, auf denen Strassenhoehen ineinander uebergehen
+
 export class Road {
-  constructor(el, proj, city = false) {
+  // shared: Knoten, an denen weitere Strassen haengen (Stadt) -> bekommen einen eigenen Stuetzpunkt
+  constructor(el, proj, city = false, shared = null) {
     const t = el.tags || {};
     this.id = el.id;
     this.tags = t;
@@ -220,8 +225,9 @@ export class Road {
     for (let i = 1; i < geom.length; i++) origCum.push(origCum[i - 1] + Math.hypot(geom[i].x - geom[i - 1].x, geom[i].z - geom[i - 1].z));
     const Lo = origCum[origCum.length - 1] || 1;
     const sm = st ? chaikin(geom, 2, 5) : chaikin(geom, this.kind === 'link' ? 2 : 3);
-    const { out, L } = resample(sm, STEP);
+    const { out, L } = resample(sm, city ? STEP_CITY : STEP);
     const n = (this.n = out.length);
+    if (city) this._snapNodes(nodes, geom, sm, out, shared);
     this.length = L;
     this.x = new Float32Array(n);
     this.z = new Float32Array(n);
@@ -238,19 +244,39 @@ export class Road {
     }
     this.origDense = new Int32Array(nodes.length);
     for (let k = 0; k < nodes.length; k++) {
-      this.origDense[k] = Math.min(n - 1, Math.max(0, Math.round(((origCum[k] / Lo) * L) / (L / (n - 1)))));
+      this.origDense[k] = this.snap?.get(k) ?? Math.min(n - 1, Math.max(0, Math.round(((origCum[k] / Lo) * L) / (L / (n - 1)))));
     }
     this.origGeom = geom;
     this.guardL = new Uint8Array(n);
     this.guardR = new Uint8Array(n);
-    this.walkL = new Uint8Array(n).fill(1); // Gehweg vorhanden? (Luecken an Kreuzungen)
-    this.walkR = new Uint8Array(n).fill(1);
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
     for (let i = 0; i < n; i++) {
       minX = Math.min(minX, this.x[i]); maxX = Math.max(maxX, this.x[i]);
       minZ = Math.min(minZ, this.z[i]); maxZ = Math.max(maxZ, this.z[i]);
     }
     this.bbox = { minX, maxX, minZ, maxZ };
+  }
+
+  // Stuetzpunkte genau auf Kreuzungsknoten schieben, damit beide Strassen dort dieselbe Hoehe haben
+  _snapNodes(nodes, geom, line, out, shared) {
+    this.snap = new Map([[0, 0], [nodes.length - 1, out.length - 1]]);
+    const cum = [0];
+    for (let i = 1; i < line.length; i++) cum.push(cum[i - 1] + Math.hypot(line[i].x - line[i - 1].x, line[i].z - line[i - 1].z));
+    let from = 0, last = 0;
+    for (let k = 1; k < nodes.length - 1; k++) {
+      if (!shared?.has(nodes[k])) continue;
+      let bd = Infinity, bs = 0, bi = from, bp = null;
+      for (let i = from; i < line.length - 1; i++) {
+        const p = segProject(geom[k].x, geom[k].z, line[i].x, line[i].z, line[i + 1].x, line[i + 1].z);
+        if (p.d2 < bd) { bd = p.d2; bs = lerp(cum[i], cum[i + 1], p.t); bi = i; bp = { x: lerp(line[i].x, line[i + 1].x, p.t), z: lerp(line[i].z, line[i + 1].z, p.t), s: bs }; }
+        else if (bd < 9 && p.d2 > 900) break;
+      }
+      let j = 1;
+      while (j < out.length - 2 && Math.abs(out[j + 1].s - bs) < Math.abs(out[j].s - bs)) j++;
+      if (j <= last) j = last + 1;
+      if (j > out.length - 2 || bs - out[j - 1].s < 0.8 || out[j + 1].s - bs < 0.8) continue;
+      out[j] = bp; last = j; from = bi; this.snap.set(k, j);
+    }
   }
 
   // Lateraler Versatz (rechts +) einer Fahrspur-Mitte. lane 0 = ganz rechts.
@@ -311,6 +337,7 @@ export class RoadNetwork {
   // Fahrbahnoberflaeche unter (x,z). y = aktuelle Hoehe (zur Wahl bei Bruecken).
   // prefer = Strasse, auf der man schon faehrt (verhindert Hin- und Herspringen).
   surface(x, z, y = null, margin = 0.15, prefer = null) {
+    if (this.world.city) { const c = this.blend(x, z, y, null, prefer); return c && c.out <= margin ? c : null; }
     // Je Strasse genau ein Segment: das, auf dem man in Laengsrichtung wirklich steht.
     // (Nachbarsegmente klemmen auf ihren Endpunkt und wuerden am Hang Treppenstufen liefern.)
     const cand = [];
@@ -318,7 +345,6 @@ export class RoadNetwork {
       if (!road.y) return;
       const p = this._proj(road, i, x, z);
       if (p.d2 > (road.ew + margin) ** 2) return;
-      if (road.walk && Math.abs(p.lat) > road.hw + margin) { const g = p.lat < 0 ? road.walkL : road.walkR; if (!g[i] || !g[i + 1]) return; }
       const over = Math.max(0, p.d2 - p.lat * p.lat); // Ueberstand ueber das Segmentende
       let c = null;
       for (const q of cand) if (q.road === road) { c = q; break; }
@@ -336,11 +362,80 @@ export class RoadNetwork {
         score = dh > 1.6 ? 1000 + dh : Math.abs(dh);
         if (c.over > 0.01) score += 0.5 + Math.sqrt(c.over); // steht schon hinter dem Strassenende
         else if (c.road === prefer) score -= 0.3;
-        if (Math.abs(c.lat) > c.road.hw) score += 0.4; // Gehweg nur, wenn keine Fahrbahn da ist
       }
       if (score < bestScore) { bestScore = score; best = c; }
     }
     return best;
+  }
+
+  // Strassen im Umkreis, je Strasse mit ihren Segmenten: Map(road -> [i, ...])
+  _around(x, z, rad) {
+    const m = new Map();
+    this.forEachSeg(x, z, rad, (r, i) => { if (r.y) { const l = m.get(r); if (l) l.push(i); else m.set(r, [i]); } });
+    return m;
+  }
+
+  // Stadt: eine gemeinsame, stetige Oberflaeche fuer alle Strassen. Jede Strasse gibt ihre Hoehe mit einem Gewicht
+  // dazu, das neben der Fahrbahn auslaeuft; an Kreuzungen gehen die Hoehen dadurch ohne Stufe ineinander ueber.
+  // Mesh und Physik benutzen dieselbe Funktion. y = eigene Hoehe (trennt Bruecke und Strasse darunter).
+  // Rueckgabe {h, road, i, t, lat, out}; out = Abstand (m) ausserhalb von Fahrbahn und Gehweg.
+  blend(x, z, y = null, around = null, prefer = null) {
+    const cand = [];
+    const visit = (road, i) => {
+      if (!road.y) return;
+      const p = segProject(x, z, road.x[i], road.z[i], road.x[i + 1], road.z[i + 1]);
+      if (p.d2 > (road.hw + BLEND) ** 2) return;
+      let c = null;
+      for (const q of cand) if (q.road === road) { c = q; break; }
+      if (!c) cand.push((c = { road, i: 0, t: 0, lat: 0, d2: Infinity }));
+      if (p.d2 < c.d2) { c.d2 = p.d2; c.i = i; c.t = p.t; c.lat = p.lat; }
+    };
+    if (around) for (const [r, l] of around) for (const i of l) visit(r, i); else this.forEachSeg(x, z, 18, visit);
+    if (!cand.length) return null;
+    let top = -Infinity;
+    for (const c of cand) {
+      const r = c.road, { i, t } = c, n = r.n;
+      c.d = Math.sqrt(c.d2);
+      c.h = lerp(r.y[i], r.y[i + 1], t);
+      // hinter dem Ende mit der Steigung weiterrechnen, sonst gaebe es an jeder Way-Grenze eine Delle
+      if (i === 0 && t <= 0) c.h += this.gradeAt(r, 0, 0) * ((x - r.x[0]) * r.tx[0] + (z - r.z[0]) * r.tz[0]);
+      else if (i === n - 2 && t >= 1) c.h += this.gradeAt(r, i, 1) * ((x - r.x[n - 1]) * r.tx[n - 1] + (z - r.z[n - 1]) * r.tz[n - 1]);
+      if (c.d < r.ew) top = Math.max(top, c.h);
+    }
+    if (y == null) y = top > -Infinity ? top : cand[0].h;
+    let best = null, bs = Infinity, out = Infinity, any = false;
+    for (const c of cand) {
+      const r = c.road;
+      c.k = 1 - smooth(2, 3.5, Math.abs(c.h - y));
+      if (c.k > 0) any = true;
+    }
+    if (!any) { // im Fall ueber einer Strasse: die naechste darunter
+      let b = null;
+      for (const c of cand) if (c.h < y + 1.6 && c.d <= c.road.ew && (!b || c.h > b.h)) b = c;
+      if (!b) return null;
+      for (const c of cand) c.k = Math.abs(c.h - b.h) < 2 ? 1 : 0;
+    }
+    // zuletzt geladene Kacheln zuerst, aeltere ueberschreiben sie auf ihrer Flaeche (deren Meshes stehen schon)
+    let h = null, batch = Infinity;
+    for (;;) {
+      let b = -1;
+      for (const c of cand) if (c.k > 0 && c.road.batch < batch && c.road.batch > b) b = c.road.batch;
+      if (b < 0) break;
+      batch = b;
+      let sw = 0, sh = 0, s = 0;
+      for (const c of cand) if (c.k > 0 && c.road.batch === b) {
+        const u = c.d2 / (c.road.hw + BLEND) ** 2, w = (1 - u) * (1 - u) * c.k + 1e-9;
+        sw += w; sh += w * c.h;
+        s = Math.max(s, c.k * (1 - smooth(c.road.ew, c.road.hw + BLEND, c.d)));
+      }
+      h = h == null ? sh / sw : lerp(h, sh / sw, s);
+    }
+    for (const c of cand) if (c.k > 0) {
+      const r = c.road, sc = c.d / r.hw - (r === prefer ? 0.35 : 0);
+      out = Math.min(out, c.d - r.ew);
+      if (sc < bs) { bs = sc; best = c; }
+    }
+    return { road: best.road, i: best.i, t: best.t, lat: best.lat, d: best.d, h, out };
   }
 
   // Laengsneigung dy/ds (stetig ueber die Stuetzpunkte).
@@ -397,21 +492,6 @@ export class RoadNetwork {
     return { h: Math.min(lerp(h, bt, bw), cap), w: bw };
   }
 
-  // Kein Gehweg, wo eine andere Strasse quert (sonst ragt er am Hang in deren Fahrbahn)
-  _computeWalks(road) {
-    for (const s of [-1, 1]) for (let i = 0; i < road.n; i++) {
-      const g = s < 0 ? road.walkL : road.walkR;
-      for (const o of [0.6, road.walk]) {
-        const x = road.x[i] - road.tz[i] * s * (road.hw + o), z = road.z[i] + road.tx[i] * s * (road.hw + o);
-        if (g[i]) this.forEachSeg(x, z, 10, (q, j) => {
-          if (!g[i] || q === road || !q.y || q.tunnel) return;
-          const p = this._proj(q, j, x, z);
-          if (p.d2 < (q.hw + 0.4) ** 2 && Math.abs(lerp(q.y[j], q.y[j + 1], p.t) - road.y[i]) < 3) g[i] = 0;
-        });
-      }
-    }
-  }
-
   _computeGuards(road) {
     const n = road.n;
     if (road.kind === 'raceway') { road.guardL.fill(0); road.guardR.fill(0); return; }
@@ -447,13 +527,27 @@ export class RoadNetwork {
   }
 
   addWays(elements) {
-    const proj = this.world.proj;
-    const fresh = [];
+    const g = this.addWaysSteps(elements);
+    for (;;) { const r = g.next(); if (r.done) return r.value; }
+  }
+
+  // Generator, damit das Nachladen waehrend der Fahrt ueber viele Bilder verteilt werden kann
+  * addWaysSteps(elements) {
+    const proj = this.world.proj, city = !!this.world.city;
+    const fresh = [], batch = (this.batch = (this.batch ?? -1) + 1);
+    let shared = null;
+    if (city) {
+      shared = new Set(); const once = new Set();
+      for (const el of elements) if (!this.byId.has(el.id)) for (const id of el.nodes) { if (once.has(id) || this.nodeOcc.has(id)) shared.add(id); once.add(id); }
+    }
+    let count = 0;
     for (const el of elements) {
       if (this.byId.has(el.id) || !el.geometry || el.geometry.length < 2) continue;
       if (el.geometry.some((g) => !g)) continue;
-      const road = new Road(el, proj, !!this.world.city);
-      if (road.length < 3) continue;
+      if (city && ++count % 25 === 0) yield;
+      const road = new Road(el, proj, city, shared);
+      if (road.length < (city ? 0.5 : 3)) continue;
+      road.batch = batch;
       this.byId.set(el.id, road);
       this.roads.push(road);
       fresh.push(road);
@@ -474,9 +568,15 @@ export class RoadNetwork {
     }
     if (!fresh.length) return null;
     for (const r of fresh) this._index(r);
-    solveHeights(this, fresh);
-    for (const r of fresh) { this._computeGuards(r); if (r.walk) this._computeWalks(r); }
-    this._buildMeshes(fresh);
+    yield;
+    yield * solveHeights(this, fresh);
+    yield;
+    for (const r of fresh) { if (r.bridge) yield; this._computeGuards(r); }
+    if (city) { // kleine Gruppen: kurze Bauschritte, und was hinter einem liegt, wird nicht gezeichnet
+      const groups = new Map();
+      for (const r of fresh) { const m = r.n >> 1, k = Math.floor(r.x[m] / 260) + ',' + Math.floor(r.z[m] / 260); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
+      for (const l of groups.values()) { yield; yield * this._buildMeshes(l); }
+    } else yield * this._buildMeshes(fresh);
 
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
     for (const r of fresh) {
@@ -492,7 +592,7 @@ export class RoadNetwork {
     l.push(e);
   }
 
-  _buildMeshes(roads) {
+  * _buildMeshes(roads) {
     const mats = this.world.mats;
     // --- Fahrbahnen ---
     const pos = [], uv = [], info = [], idx = [];
@@ -506,7 +606,8 @@ export class RoadNetwork {
     for (const r of roads) {
       const n = r.n, hw = r.hw;
       const race = r.kind === 'raceway', street = r.kind === 'street', kindSurf = race ? 3 : street ? 4 : r.oneway ? 0 : 1;
-      if (street) { this._streetMesh(r, pos, uv, info, idx); }
+      if (street) { yield; this._streetMesh(r, pos, uv, info, idx); this._junctions(r, pos, uv, info, idx); }
+      const top = (x, z, y) => (this.world.city ? this.blend(x, z, y)?.h ?? y : y);
       const kerb = race ? kerbs(r) : null;
       const D = r.bridge ? 1.5 : 2.6, so = r.bridge ? 0.25 : 2.5;
       const base = pos.length / 3;
@@ -517,8 +618,8 @@ export class RoadNetwork {
         const lx = x - rx * hw, lz = z - rz * hw, Rx = x + rx * hw, Rz = z + rz * hw;
         // 0,1: Oberflaeche
         const i0 = race ? kerb[0][i] : r.lanes, i2 = race ? kerb[1][i] : r.tunnel ? -1 : r.rm;
-        v3(pos, lx, y, lz); uv.push(0, s); info.push(i0, r.lm, i2, kindSurf);
-        v3(pos, Rx, y, Rz); uv.push(r.width, s); info.push(i0, r.lm, i2, kindSurf);
+        v3(pos, lx, top(lx, lz, y), lz); uv.push(0, s); info.push(i0, r.lm, i2, kindSurf);
+        v3(pos, Rx, top(Rx, Rz, y), Rz); uv.push(r.width, s); info.push(i0, r.lm, i2, kindSurf);
         // 2,3: linke Seite (unten aussen, oben)
         v3(pos, x - rx * (hw + so), y - D, z - rz * (hw + so)); uv.push(0, s); info.push(0, 0, 0, 2);
         v3(pos, lx, y, lz); uv.push(D, s); info.push(0, 0, 0, 2);
@@ -681,7 +782,6 @@ export class RoadNetwork {
   }
 
   // Stadtstrasse: Fahrbahn, beidseits Gehweg mit Bordstein, Schuerze nach unten.
-  // Gehwege liegen 6 cm tiefer, dadurch verdeckt sie an Kreuzungen die querende Fahrbahn.
   _streetMesh(r, pos, uv, info, idx) {
     const n = r.n, base = pos.length / 3, D = r.bridge ? 1.3 : 1.6, w = r.walk, hw = r.hw;
     // Markierung endet vor Kreuzungen
@@ -692,22 +792,100 @@ export class RoadNetwork {
       const s0 = r.s[r.origDense[k]];
       for (let i = 0; i < n; i++) if (Math.abs(r.s[i] - s0) < 13) mark[i] = 0;
     });
-    // Innen nach aussen: [Querlage, Hoehe, Art, u]
-    const prof = [[-hw, 0, 4, 0], [hw, 0, 4, r.width]];
+    // [Querlage, Hoehe, Art, u]
+    const prof = [-1, -0.5, 0, 0.5, 1].map((f) => [f * hw, 0, 4, hw + f * hw]);
     const lift = 0.004 * (r.rank * 3 + (Math.abs(r.id) % 3));
-    for (const s of [-1, 1]) prof.push([s * (hw - 0.3), -0.06, 5, -0.3], [s * (hw + w), -0.06, 5, w], [s * (hw + w), -0.06, 2, 0], [s * (hw + w + 0.2), -D, 2, D]);
+    for (const s of [-1, 1]) prof.push([s * (hw - 0.3), WALK_Y, 5, -0.3], [s * (hw + w), WALK_Y, 5, w], [s * (hw + w), WALK_Y, 2, 0], [s * (hw + w + 0.2), -D, 2, D]);
     if (r.bridge) prof.push([hw + w + 0.2, -D, 2, 0], [-hw - w - 0.2, -D, 2, 1]);
     const P = prof.length;
-    for (let i = 0; i < n; i++) for (let [o, h, kind, u] of prof) {
-      if (w && Math.abs(o) > hw && !(o < 0 ? r.walkL : r.walkR)[i]) o = Math.sign(o) * (Math.abs(o) - w); // Gehweg endet
-      pos.push(r.x[i] - r.tz[i] * o, r.y[i] + h + lift, r.z[i] + r.tx[i] * o); uv.push(u, r.s[i]);
-      info.push(r.oneway ? -r.lanes : r.lanes, r.lm, r.tunnel ? -r.width : r.width, kind === 4 ? 4 + mark[i] * 0.4 : kind);
+    // Querschnitte; dicht vor Kreuzungen doppelt so viele, weil sich die Flaeche dort verwindet
+    let rows = 0;
+    const row = (i, t) => {
+      const j = Math.min(i + 1, n - 1), x = lerp(r.x[i], r.x[j], t), z = lerp(r.z[i], r.z[j], t), y = lerp(r.y[i], r.y[j], t);
+      let tx = lerp(r.tx[i], r.tx[j], t), tz = lerp(r.tz[i], r.tz[j], t); const l = Math.hypot(tx, tz) || 1; tx /= l; tz /= l;
+      const s = lerp(r.s[i], r.s[j], t), m = lerp(mark[i], mark[j], t), near = this._around(x, z, hw + w + 14);
+      let alone = true;
+      for (const [o, l2] of near) if (o !== r && l2.some((q) => segProject(x, z, o.x[q], o.z[q], o.x[q + 1], o.z[q + 1]).d2 < (hw + w + o.hw + BLEND) ** 2)) { alone = false; break; }
+      rows++;
+      for (const [o, h, kind, u] of prof) {
+        const px = x - tz * o, pz = z + tx * o, H = alone ? y : this.blend(px, pz, y, near)?.h ?? y;
+        pos.push(px, H + h + lift, pz); uv.push(u, s);
+        info.push(r.oneway ? -r.lanes : r.lanes, r.lm, r.tunnel ? -r.width : r.width, kind === 4 ? 4 + m * 0.4 : kind);
+      }
+      return alone;
+    };
+    let prev = row(0, 0);
+    for (let i = 1; i < n; i++) {
+      const at = rows, a = row(i, 0);
+      if (a && prev) { prev = a; continue; }
+      // Zwischenreihe vor die eben erzeugte setzen
+      const cutP = pos.splice(base * 3 + at * P * 3), cutU = uv.splice(base * 2 + at * P * 2), cutI = info.splice(base * 4 + at * P * 4);
+      rows--; row(i - 1, 0.5);
+      for (const v of cutP) pos.push(v); for (const v of cutU) uv.push(v); for (const v of cutI) info.push(v);
+      rows++; prev = a;
     }
-    const strip = (A, B) => { for (let i = 0; i < n - 1; i++) { const a = base + i * P + A, b = base + i * P + B; idx.push(a, b, a + P, b, b + P, a + P); } };
-    strip(0, 1);
-    if (w) { strip(3, 2); strip(6, 7); }
-    strip(5, 4); strip(8, 9);
-    if (r.bridge) strip(10, 11);
+    const strip = (A, B) => { for (let i = 0; i < rows - 1; i++) { const a = base + i * P + A, b = base + i * P + B; idx.push(a, b, a + P, b, b + P, a + P); } };
+    for (let k = 0; k < 4; k++) strip(k, k + 1);
+    if (w) { strip(6, 5); strip(9, 10); }
+    strip(8, 7); strip(11, 12);
+    if (r.bridge) strip(13, 14);
+  }
+
+  // Ecken ausrunden und Luecken an Strassenenden fuellen. Zustaendig ist die erste neue Strasse am Knoten.
+  _junctions(r, pos, uv, info, idx) {
+    if (r.tunnel || r.bridge) return;
+    r.nodes.forEach((id, k) => {
+      const occ = (this.nodeOcc.get(id) || []).filter((o) => o.road.y && o.road.kind === 'street' && !o.road.tunnel);
+      const own = occ.find((o) => o.road.batch === r.batch && !o.road.bridge);
+      if (!own || own.road !== r || own.k !== k) return;
+      const isEnd = (o) => o.k === 0 || o.k === o.road.nodes.length - 1;
+      if (occ.length === 1 && !isEnd(own)) return;
+      const c = r.origDense[k], cx = r.x[c], cz = r.z[c], cy = r.y[c], arms = [], near = this._around(cx, cz, 34);
+      for (const o of occ) for (const d of [-1, 1]) {
+        if (d < 0 ? o.k === 0 : o.k === o.road.nodes.length - 1) continue;
+        const q = o.road, i = q.origDense[o.k], j = clamp(i + 2 * d, 0, q.n - 1), dx = q.x[j] - q.x[i], dz = q.z[j] - q.z[i], l = Math.hypot(dx, dz);
+        if (l > 0.3) arms.push({ x: dx / l, z: dz / l, hw: q.hw, ew: q.ew, len: d < 0 ? q.s[i] : q.length - q.s[i], a: Math.atan2(dz, dx) });
+      }
+      if (!arms.length) return;
+      const v = (x, z, dy, kind, u) => { pos.push(x, (this.blend(x, z, cy, near)?.h ?? cy) + dy, z); uv.push(u, 0); info.push(1, 0.45, 8, kind); return pos.length / 3 - 1; };
+      // Scheibe, wo Strassen nur enden (Knick zwischen zwei Ways, Sackgasse)
+      if (occ.every(isEnd)) {
+        let straight = null;
+        for (const p of arms) for (const q of arms) if (p !== q && p.x * q.x + p.z * q.z < -0.985) straight = Math.max(straight ?? 0, Math.min(p.hw, q.hw));
+        if (straight == null || arms.length > 2) {
+          const R = straight ?? Math.max(...arms.map((p) => p.hw)), E = straight ?? Math.max(...arms.map((p) => p.ew));
+          for (const [rad, dy, kind] of [[R, -0.02, 4], [E, WALK_Y - 0.01, 5]]) {
+            if (kind === 5 && straight != null) continue;
+            const S = 18, m = v(cx, cz, dy, kind, 1); let p1 = 0;
+            for (const f of [0.5, 1]) {
+              const b = pos.length / 3;
+              for (let q = 0; q < S; q++) v(cx + Math.cos((q / S) * 6.2832) * rad * f, cz + Math.sin((q / S) * 6.2832) * rad * f, dy, kind, 1);
+              for (let q = 0; q < S; q++) { const e = (q + 1) % S; if (f < 1) idx.push(m, b + e, b + q); else idx.push(p1 + q, p1 + e, b + q, p1 + e, b + e, b + q); }
+              p1 = b;
+            }
+          }
+        }
+      }
+      if (arms.length < 3) return;
+      arms.sort((p, q) => p.a - q.a);
+      arms.forEach((p, i) => { // b liegt rechts von a: rechte Kante von a trifft linke Kante von b
+        const q = arms[(i + 1) % arms.length], th = (q.a - p.a + 6.28319) % 6.28319;
+        if (th < 0.5 || th > 2.7) return;
+        const ax = -p.z * p.hw, az = p.x * p.hw, bx = q.z * q.hw, bz = -q.x * q.hw, det = p.x * q.z - p.z * q.x;
+        const u = ((bx - ax) * q.z - (bz - az) * q.x) / det;
+        const L = Math.min(9, 5.5 / Math.tan(th / 2), p.len - u, q.len * 0.9);
+        if (!(L > 1) || Math.abs(u) > 30) return;
+        const X = cx + ax + p.x * u, Z = cz + az + p.z * u, il = Math.hypot(X - cx, Z - cz) || 1, ix = ((X - cx) / il) * 0.5, iz = ((Z - cz) / il) * 0.5;
+        const m = v(X - ix, Z - iz, 0.012, 4, 1), S = 6; let e0 = -1;
+        for (let s = 0; s <= S; s++) {
+          const t = s / S, wa = (1 - t) ** 2 * L, wb = t * t * L, x = X + p.x * wa + q.x * wb, z = Z + p.z * wa + q.z * wb;
+          let nx = p.x * (1 - t) + q.x * t, nz = p.z * (1 - t) + q.z * t; const nl = Math.hypot(nx, nz) || 1; nx /= nl; nz /= nl;
+          const e = v(x, z, 0.012, 4, 1); v(x, z, 0.014, 5, 0.02); v(x + nx * 0.17, z + nz * 0.17, 0.014, 5, 0.1); v(x + nx * 0.17, z + nz * 0.17, WALK_Y - 0.05, 5, 0.1);
+          if (e0 >= 0) { idx.push(m, e, e0); idx.push(e0 + 1, e + 1, e0 + 2, e + 1, e + 2, e0 + 2); idx.push(e0 + 2, e + 2, e0 + 3, e + 2, e + 3, e0 + 3); }
+          e0 = e;
+        }
+      });
+    });
   }
 
   _planSign(link, signs) {
@@ -738,10 +916,11 @@ export class RoadNetwork {
   pointAt(road, i, t, lat = 0) {
     const j = Math.min(i + 1, road.n - 1);
     const x = lerp(road.x[i], road.x[j], t), z = lerp(road.z[i], road.z[j], t);
-    const y = lerp(road.y[i], road.y[j], t);
+    let y = lerp(road.y[i], road.y[j], t);
     const tx = lerp(road.tx[i], road.tx[j], t), tz = lerp(road.tz[i], road.tz[j], t);
-    const l = Math.hypot(tx, tz) || 1;
-    return { x: x + (-tz / l) * lat, y, z: z + (tx / l) * lat, tx: tx / l, tz: tz / l };
+    const l = Math.hypot(tx, tz) || 1, px = x + (-tz / l) * lat, pz = z + (tx / l) * lat;
+    if (this.world.city) y = this.blend(px, pz, y)?.h ?? y;
+    return { x: px, y, z: pz, tx: tx / l, tz: tz / l };
   }
 
   // Dijkstra ueber OSM-Knoten. Gibt Liste von Kanten zurueck.

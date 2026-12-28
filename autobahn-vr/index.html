@@ -23,10 +23,16 @@
   select, input[type=text] { background: #1d1934; color: var(--tx); border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; padding: 8px 10px; font-size: 15px; }
   select { width: 100%; }
   form#search { display: flex; gap: 8px; margin-top: 8px; }
-  form#search input { flex: 1; }
+  form#search { flex-wrap: wrap; }
+  form#search input { flex: 1 1 170px; min-width: 0; }
+  button small { color: var(--mut); }
+  #navi { position: absolute; right: 14px; bottom: 28px; pointer-events: none !important; }
+  #navi canvas { display: block; width: min(230px, 34vw); height: auto; border-radius: 14px; box-shadow: 0 6px 24px rgba(0,0,0,0.45); }
+  #dest { position: absolute; top: 60px; right: 12px; width: min(380px, 94vw); padding: 14px 16px; }
+  #dest input { width: 100%; margin-bottom: 8px; }
   button { cursor: pointer; }
   .btn { background: #2d2750; color: var(--tx); border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; padding: 8px 12px; font-size: 14px; }
-  #results button { display: block; width: 100%; text-align: left; margin-top: 4px; background: #1d1934; color: var(--tx); border: 1px solid rgba(255,255,255,0.1); border-radius: 6px; padding: 6px 8px; }
+  #results button, #dest-results button { display: block; width: 100%; text-align: left; margin-top: 4px; background: #1d1934; color: var(--tx); border: 1px solid rgba(255,255,255,0.1); border-radius: 6px; padding: 6px 8px; }
   #tracks { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .track { display: block; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.12); cursor: pointer; }
   .track input { display: none; }
@@ -84,7 +90,8 @@
     <div id="panel-free">
       <label class="row" style="display:block">Startort<br><select id="place"></select></label>
       <form id="search">
-        <input type="text" id="q" placeholder="Ort suchen oder „Breite, Länge“ eingeben">
+        <input type="text" id="street" placeholder="Straße und Hausnummer" autocomplete="off">
+        <input type="text" id="q" placeholder="Ort oder „Breite, Länge“" autocomplete="off">
         <button class="btn" type="submit">Suchen</button>
         <button class="btn" type="button" id="geo" title="Mein Standort">📍</button>
       </form>
@@ -108,6 +115,7 @@
         <label class="row">Grafik <select id="gfx"><option value="niedrig">niedrig (ohne Schatten)</option><option value="mittel">mittel</option><option value="hoch">hoch</option></select></label>
         <label class="row">Vignette <select id="vignette"><option value="0">aus</option><option value="0.35">schwach</option><option value="0.6">mittel</option><option value="1">stark</option></select></label>
         <label class="row"><input type="checkbox" id="traffic"> Verkehr</label>
+        <label class="row">Parkende Autos <select id="parked"><option value="keine">keine</option><option value="wenig">wenige</option><option value="viele">viele</option></select></label>
         <label class="row">Schaltung <select id="gearbox"><option value="auto">Automatik</option><option value="manuell">von Hand</option></select></label>
         <label class="row">Kamera <select id="cam"><option value="horizont">Horizont gerade</option><option value="leicht">neigt sich leicht</option><option value="starr">starr mit Motorrad</option></select></label>
         <label class="row">VR-Lenkung <input type="range" id="sens" min="0.4" max="1.6" step="0.05" style="flex:1"> <span id="sensv"></span></label>
@@ -121,8 +129,17 @@
 
 <div id="ingame" hidden>
   <div id="hud"></div>
+  <div id="navi"></div>
   <div id="msg"></div>
+  <form id="dest" class="card" hidden>
+    <input type="text" id="dest-q" placeholder="Ziel: Straße Hausnummer, Ort" autocomplete="off">
+    <button class="btn" type="submit">Suchen</button>
+    <button class="btn" type="button" id="dest-stop">Navi beenden</button>
+    <button class="btn" type="button" id="dest-close">Schließen</button>
+    <div id="dest-results"></div>
+  </form>
   <div class="topbar">
+    <button class="btn" id="btn-navi">Navi</button>
     <button class="btn" id="btn-help">Steuerung</button>
     <button class="btn" id="btn-menu">Menü</button>
     <button id="vr" hidden>In VR fahren</button>
@@ -132,17 +149,18 @@
       <h2 style="margin-top:0">Steuerung</h2>
       <table>
         <tr><td>W / ↑</td><td>Gas</td></tr>
-        <tr><td>S / ↓ / Leertaste</td><td>Bremse</td></tr>
+        <tr><td>S / ↓ / Leertaste</td><td>Bremse · im Stand gehalten: langsam rückwärts rollen</td></tr>
         <tr><td>A D / ← →</td><td>Lenken (Schräglage)</td></tr>
         <tr><td>E · Q</td><td>Hoch- / runterschalten (Schaltung „von Hand“)</td></tr>
         <tr><td>C</td><td>Kamera: Cockpit / Verfolger</td></tr>
         <tr><td>Maus ziehen</td><td>Umschauen (Doppelklick = zurück)</td></tr>
         <tr><td>R</td><td>Zurück auf die Straße / Checkpoint / Neustart nach Ziel</td></tr>
+        <tr><td>N</td><td>Navi: Ziel eingeben</td></tr>
         <tr><td>P · M · Esc</td><td>Pause · Ton aus · Menü</td></tr>
         <tr><td>Gamepad</td><td>RT Gas · LT Bremse · linker Stick lenken · Y Kamera · X zurück · RB/LB schalten</td></tr>
         <tr><td>VR – Lenker</td><td>Beide Griff-Tasten halten = Lenker greifen (Haltung beim Greifen = geradeaus). <b>Langsam (unter ca. 25 km/h) wie Fahrrad:</b> Lenker nach rechts drehen → Rechtskurve. <b>Schneller mit Gegenlenken:</b> rechten Griff nach vorne drücken → Bike kippt nach rechts → Rechtskurve, Druck halten hält die Schräglage, Lenker gerade richtet auf. Rechte Hand tiefer nehmen hilft mit. Rechte Hand nach hinten drehen = Gas (oder rechter Trigger), linker Trigger = Bremse.</td></tr>
         <tr><td>VR – Stick</td><td>Linker Stick lenken · rechter Trigger Gas · linker Trigger Bremse</td></tr>
-        <tr><td>VR – Tasten</td><td><b>Y oder Stick drücken = Menü</b> (Ort, Strecke, Motorrad, Kamera, Schaltung …) · B = zurück / Neustart · A/X = Ansicht zentrieren, bei Handschaltung A = hoch, X = runter (am Lenker auch Stick hoch/runter)</td></tr>
+        <tr><td>VR – Tasten</td><td><b>Y oder Stick drücken = Menü</b> (Ort, Adresse, Navi-Ziel, Motorrad, Kamera, Schaltung …) · B = zurück / Neustart · A/X = Ansicht zentrieren, bei Handschaltung A = hoch, X = runter (am Lenker auch Stick hoch/runter)</td></tr>
       </table>
     </div>
   </div>

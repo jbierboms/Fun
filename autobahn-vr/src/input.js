@@ -105,7 +105,7 @@ export class Input {
     const o = this.out;
     const k = this.keys;
     const xr = this.renderer.xr.isPresenting;
-    const ev = { respawn: false, recenter: false, camera: false, pause: false, menu: false, mute: false, help: false, vrMenu: false, shift: 0 };
+    const ev = { respawn: false, recenter: false, camera: false, pause: false, menu: false, mute: false, help: false, vrMenu: false, navi: false, shift: 0 };
 
     // --- Tastatur ---
     const up = k.has('KeyW') || k.has('ArrowUp');
@@ -122,6 +122,7 @@ export class Input {
     if (this.edges.has('Escape')) ev.menu = true;
     if (this.edges.has('KeyM')) ev.mute = true;
     if (this.edges.has('KeyH')) ev.help = true;
+    if (this.edges.has('KeyN')) ev.navi = true;
     if (this.edges.has('KeyE')) ev.shift = 1;
     if (this.edges.has('KeyQ')) ev.shift = -1;
     this.edges.clear();

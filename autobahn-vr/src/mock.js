@@ -112,6 +112,9 @@ export function buildMockCity() {
     const D = 12, w = (b - a) / 4; // Blockrandbebauung
     for (let u = 0; u < 4; u++) for (const v of [0, 1]) { const x = a + u * w, z = v ? d - D : c; poly([[x, z], [x + w, z], [x + w, z + D], [x, z + D]], { building: 'apartments', 'building:levels': String(4 + Math.floor(hs(i * 4 + u, j, v) * 3)) }); }
     for (const x of [a, b - D]) poly([[x, c + D], [x + D, c + D], [x + D, d - D], [x, d - D]], { building: 'yes' });
+    const special = { '9,6': { building: 'church', name: 'Stadtkirche' }, '8,8': { building: 'public', amenity: 'townhall', 'building:levels': '4' }, '10,9': { building: 'mosque' }, '7,9': { building: 'cathedral' } }[i + ',' + j];
+    if (special) { const big = special.building === 'cathedral' ? 10 : 0; poly([[a + 24 - big, c + 30 - big], [b - 24 + big, c + 30 - big], [b - 24 + big, d - 30 + big], [a + 24 - big, d - 30 + big]], special); continue; }
+    if (i === 11 && j === 8) els.push({ type: 'node', id: id++, tags: { man_made: 'chimney', height: '55' }, ...g([a + 40, c + 40]) });
     if (hs(i, j, 9) > 0.86) poly([[a + 32, c + 26], [b - 32, c + 26], [b - 32, d - 26], [a + 32, d - 26]], { building: 'office', height: String(50 + Math.floor(hs(i, j, 5) * 70)) });
   }
   { const [a, c] = px(4, 4), [b, d] = px(7, 7); poly([[a + 6, c + 6], [b - 6, c + 6], [b - 6, d - 6], [a + 6, d - 6]], { leisure: 'park' }); }

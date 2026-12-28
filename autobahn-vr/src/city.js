@@ -29,6 +29,43 @@ const bboxOf = (R) => {
   for (const [x, z] of R) { a = Math.min(a, x); b = Math.max(b, x); c = Math.min(c, z); d = Math.max(d, z); }
   return { minX: a, maxX: b, minZ: c, maxZ: d };
 };
+const SKIP = /^(construction|proposed|planned|ruins|collapsed|demolished|roof|no|entrance|underpass_entrance)$/;
+const STONE = [0xd9ceb4, 0xc9bda3, 0xe6dfcf, 0xb79c80, 0xa9563f, 0xd8d3c8].map(C);
+const COPPER = C(0x6f9f8c), SLATE = C(0x4c5059), DARK = C(0x23262b), CLOCK = C(0xf2ecd8), LAWN = C(0x4f7d33);
+const MATERIAL = { brick: 0xa3563f, sandstone: 0xd8c49a, stone: 0xbdb5a5, limestone: 0xdcd3bd, granite: 0x9c9690, concrete: 0xb2b0aa, glass: 0x8fa3b2, wood: 0x9a7250, metal: 0x9aa3aa, copper: 0x6f9f8c, slate: 0x4c5059, roof_tiles: 0xa4502f };
+const tagColor = (c, m) => {
+  const n = String(c || '').toLowerCase().replace(/[ _-]/g, '');
+  if (/^#([0-9a-f]{3}|[0-9a-f]{6})$/.test(n) || n in THREE.Color.NAMES) return new THREE.Color(n).lerp(C(0x8a8680), 0.12).multiplyScalar(0.92);
+  return m in MATERIAL ? C(MATERIAL[m]) : null;
+};
+// OSM-Hoehen: "12", "12.5 m", "40'"
+const meters = (v) => { const n = parseFloat(String(v ?? '').replace(',', '.')); return n > 0 ? (/'|ft/.test(v) ? n * 0.3048 : n) : 0; };
+// kleinstes umschliessendes Rechteck: Mitte, Laengsachse (a), halbe Laenge/Breite
+function obb(R) {
+  let best = null;
+  for (let i = 0; i < R.length; i++) {
+    const p = R[i], q = R[(i + 1) % R.length], L = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    if (L < 1) continue;
+    const ax = (q[0] - p[0]) / L, az = (q[1] - p[1]) / L;
+    let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
+    for (const [x, z] of R) { const a = x * ax + z * az, b = -x * az + z * ax; a0 = Math.min(a0, a); a1 = Math.max(a1, a); b0 = Math.min(b0, b); b1 = Math.max(b1, b); }
+    const A = (a1 - a0) * (b1 - b0);
+    if (best && best.A <= A) continue;
+    const a = (a0 + a1) / 2, b = (b0 + b1) / 2, long = a1 - a0 >= b1 - b0;
+    best = { A, x: a * ax - b * az, z: a * az + b * ax, ax: long ? ax : -az, az: long ? az : ax, l: Math.max(a1 - a0, b1 - b0) / 2, w: Math.min(a1 - a0, b1 - b0) / 2 };
+  }
+  return best;
+}
+// Halbebene {s * lat >= 0} eines Polygons bezogen auf die Achse
+function half(R, lat, s) {
+  const out = [];
+  R.forEach((p, i) => {
+    const q = R[(i + 1) % R.length], a = lat(p) * s, b = lat(q) * s;
+    if (a >= 0) out.push(p);
+    if (a * b < 0) { const t = a / (a - b); out.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]); }
+  });
+  return out;
+}
 const area2 = (R) => { let s = 0; for (let i = 0, j = R.length - 1; i < R.length; j = i++) s += R[j][0] * R[i][1] - R[i][0] * R[j][1]; return s / 2; };
 
 // Teilstuecke einer Relation zu geschlossenen Ringen verbinden
@@ -49,10 +86,14 @@ function assemble(parts) {
   return rings;
 }
 
+const inB = (b, x, z) => inRing(b.R, x, z) && !b.holes.some((h) => inRing(h, x, z));
+const ngon = (x, z, r, n = 12) => Array.from({ length: n }, (_, i) => [x + Math.cos((i / n) * 6.28319) * r, z + Math.sin((i / n) * 6.28319) * r]);
+
 export class City {
   constructor(world) {
     this.world = world;
     this.seen = new Set();
+    this.parked = { keine: 0, wenig: 0.22, viele: 1 }[world.parked] ?? 0.22;
     this.grid = new Map(); // Kollision
     this.areas = []; // {rings, bbox, water}
     this.trees = new Map(); // 'cx,cz' (64 m) -> [[x, z]]
@@ -76,12 +117,21 @@ if (vWall.z > 0.0) { // Wand: x = laengs, y = Hoehe, z = Laenge, w = Traufhoehe
   float b = max(1.0, floor(vWall.z / (office > 0.5 ? 1.9 : 2.7))), bw = vWall.z / b;
   vec2 q = vec2(vWall.x / bw, vWall.y / fh), c = floor(q), f = fract(q);
   vec2 w = vec2(fwidth(vWall.x) / bw, fwidth(vWall.y) / fh) * 0.7;
-  float shop = step(vWall.y, fh) * step(0.55, fract(vSeed * 37.0)) * step(2.5, n);
+  float church = step(8.0, vSeed); office *= 1.0 - church;
+  float shop = (1.0 - church) * step(vWall.y, fh) * step(0.55, fract(vSeed * 37.0)) * step(2.5, n);
   float hw = office > 0.5 ? 0.42 : 0.5 * min(0.52, 1.25 / bw); hw = mix(hw, 0.44, shop);
   float lo = mix(office > 0.5 ? 0.14 : 0.3, 0.1, shop), hi = mix(office > 0.5 ? 0.9 : 0.8, 0.84, shop);
   float ok = step(1.6, vWall.z) * step(0.0, vWall.y) * step(vWall.y, vWall.w);
   winMask = slab(f.x, 0.5 - hw, 0.5 + hw, w.x) * slab(f.y, lo, hi, w.y) * ok;
   float frame = slab(f.x, 0.5 - hw - 0.05, 0.5 + hw + 0.05, w.x) * slab(f.y, lo - 0.05, hi + 0.04, w.y) * ok * (1.0 - office);
+  if (church > 0.5) { // hohe Spitzbogenfenster in einer Reihe
+    float cb = max(1.0, floor(vWall.z / 5.0)), cw = vWall.z / cb; c = vec2(floor(vWall.x / cw), 1.0);
+    float dx = abs(fract(vWall.x / cw) - 0.5) * cw, wx = fwidth(vWall.x) * 0.7 + 0.01, hi2 = vWall.w * 0.8, ww = min(0.95, cw * 0.24);
+    float arch = hi2 - 1.5 * dx * dx / ww, okc = step(3.2, vWall.z) * step(4.0, vWall.w) * step(vWall.y, vWall.w), wy = fwidth(vWall.y) * 0.7 + 0.01;
+    winMask = (1.0 - smoothstep(ww - wx, ww + wx, dx)) * smoothstep(-wy, wy, vWall.y - vWall.w * 0.26) * (1.0 - smoothstep(-wy, wy, vWall.y - arch)) * okc;
+    frame = (1.0 - smoothstep(ww + 0.3 - wx, ww + 0.3 + wx, dx)) * smoothstep(-wy, wy, vWall.y - vWall.w * 0.26 + 0.35) * (1.0 - smoothstep(-wy, wy, vWall.y - arch - 0.4)) * okc;
+    winMask *= 1.0 - 0.6 * (1.0 - smoothstep(0.03, 0.03 + wx, dx)); w = vec2(0.0);
+  }
   float far = smoothstep(0.35, 1.0, max(w.x, w.y)); // weit weg: Mittelwert statt Flimmern
   winMask = mix(winMask, 2.0 * hw * (hi - lo) * ok, far); frame = mix(frame, winMask, far);
   vec3 wall = diffuseColor.rgb * (0.78 + 0.22 * smoothstep(0.0, 5.0, vWall.y)) * (1.0 - 0.1 * slab(f.y, 0.0, 0.035, w.y) * (1.0 - far));
@@ -105,48 +155,79 @@ totalEmissiveRadiance += winGlow;`);
     this.carGeo = [parkedGeo(true), parkedGeo()]; this.carMat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, metalness: 0.15, roughness: 0.4 });
   }
 
+  // -> [{R, holes}]
   _rings(el) {
     const pt = (g) => { const p = this.world.proj.toLocal(g.lat, g.lon); return [p.x, p.z]; };
-    if (el.type === 'way') return el.geometry?.length > 3 ? [el.geometry.filter(Boolean).map(pt)] : [];
-    return assemble((el.members || []).filter((m) => m.type === 'way' && m.role !== 'inner' && m.geometry).map((m) => m.geometry.filter(Boolean).map(pt)));
+    if (el.type === 'way') return el.geometry?.length > 3 ? [{ R: el.geometry.filter(Boolean).map(pt), holes: [] }] : [];
+    const get = (inner) => assemble((el.members || []).filter((m) => m.type === 'way' && (m.role === 'inner') === inner && m.geometry).map((m) => m.geometry.filter(Boolean).map(pt)));
+    const outer = get(false).map((R) => ({ R, holes: [] }));
+    for (const h of get(true)) (outer.find((o) => inRing(o.R, h[0][0], h[0][1])) || { holes: [] }).holes.push(h);
+    return outer;
+  }
+
+  // doppelte und fast kollineare Punkte weg, einheitlicher Umlaufsinn (sign)
+  _clean(R, sign) {
+    R = R.filter((p, i) => i === 0 || Math.hypot(p[0] - R[i - 1][0], p[1] - R[i - 1][1]) > 0.15);
+    if (R.length > 1 && Math.hypot(R[0][0] - R[R.length - 1][0], R[0][1] - R[R.length - 1][1]) < 0.15) R.pop();
+    R = R.filter((p, i) => { const a = R[(i + R.length - 1) % R.length], b = R[(i + 1) % R.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return Math.abs((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) / L > 0.08; });
+    if (R.length < 3) return null;
+    if (area2(R) * sign < 0) R.reverse();
+    return R;
   }
 
   // elements: OSM-Rohdaten einer Kachel; roads: neu hinzugekommene Strassen
-  add(elements, roads) {
-    const cells = new Map();
+  // Generator: wird waehrend der Fahrt in kleinen Schritten abgearbeitet
+  * addSteps(elements, roads) {
+    const cells = new Map(), outlines = [], parts = [];
+    let n = 0;
     for (const el of elements) {
       const t = el.tags || {};
-      if (t.highway) continue;
+      if (t.highway && !t.building) continue;
       const id = el.type + el.id;
       if (this.seen.has(id)) continue;
       this.seen.add(id);
+      if (++n % 40 === 0) yield;
       if (el.type === 'node') {
-        const p = this.world.proj.toLocal(el.lat, el.lon), k = Math.floor(p.x / 64) + ',' + Math.floor(p.z / 64);
+        const p = this.world.proj.toLocal(el.lat, el.lon);
+        if (t.man_made) { outlines.push({ mast: true, R: ngon(p.x, p.z, 1), holes: [], A: 0, t, h: hash2(el.id % 1e9, 7), bbox: bboxOf([[p.x, p.z]]), open: true }); continue; }
+        const k = Math.floor(p.x / 64) + ',' + Math.floor(p.z / 64);
         if (!this.trees.has(k)) this.trees.set(k, []);
         this.trees.get(k).push([p.x, p.z]);
         continue;
       }
-      const rings = this._rings(el);
+      const type = t.building || t['building:part'], rings = this._rings(el);
       if (!rings.length) continue;
-      if (!t.building) {
-        this.areas.push({ rings, bbox: bboxOf(rings.flat()), water: t.natural === 'water', wood: t.natural === 'wood' || t.landuse === 'forest', pitch: t.leisure === 'pitch' || t.landuse === 'grass' || t.landuse === 'meadow' });
+      if (!type && !t.man_made) {
+        this.areas.push({ rings: rings.map((o) => o.R), holes: rings.flatMap((o) => o.holes), bbox: bboxOf(rings.flatMap((o) => o.R)), water: t.natural === 'water', wood: t.natural === 'wood' || t.landuse === 'forest', pitch: t.leisure === 'pitch' || t.landuse === 'grass' || t.landuse === 'meadow' });
         continue;
       }
-      for (let R of rings) {
-        // doppelte und fast kollineare Punkte weg
-        R = R.filter((p, i) => i === 0 || Math.hypot(p[0] - R[i - 1][0], p[1] - R[i - 1][1]) > 0.15);
-        if (R.length > 1 && Math.hypot(R[0][0] - R[R.length - 1][0], R[0][1] - R[R.length - 1][1]) < 0.15) R.pop();
-        R = R.filter((p, i) => { const a = R[(i + R.length - 1) % R.length], b = R[(i + 1) % R.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return Math.abs((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) / L > 0.08; });
-        if (R.length < 3) continue;
-        const A = area2(R);
-        if (Math.abs(A) < 9) continue;
-        if (A < 0) R.reverse();
-        const b = { R, A: Math.abs(A), t, h: hash2(el.id % 1e9, 7), bbox: bboxOf(R), open: false };
-        for (let i = Math.floor(b.bbox.minX / GRID); i <= Math.floor(b.bbox.maxX / GRID); i++) for (let j = Math.floor(b.bbox.minZ / GRID); j <= Math.floor(b.bbox.maxZ / GRID); j++) this._put(i, j, b);
-        const k = Math.floor(R[0][0] / CELL) + ',' + Math.floor(R[0][1] / CELL);
-        if (!cells.has(k)) cells.set(k, []);
-        cells.get(k).push(b);
+      // nur was wirklich als Gebaeude ueber der Erde steht
+      if (SKIP.test(type) || t.location === 'underground' || parseInt(t.layer, 10) < 0 || t['building:levels'] === '0' || t.demolished || t.abandoned === 'yes') continue;
+      for (const o of rings) {
+        const R = this._clean(o.R, 1), A = R && area2(R);
+        if (!R || A < (t.building ? 9 : 1)) continue;
+        const base = meters(t.min_height) || (parseFloat(t['building:min_level']) || 0) * FLOOR;
+        const b = { R, holes: o.holes.map((h) => this._clean(h, -1)).filter(Boolean), A, t, base, h: hash2(el.id % 1e9, 7), bbox: bboxOf(R), open: base > 2.5, mast: !type };
+        (t.building || b.mast ? outlines : parts).push(b);
       }
+    }
+    // Gebaeudeteile (3D-Modellierung in OSM) ersetzen den einfachen Klotz, wenn sie ihn abdecken
+    for (const b of outlines) if (!b.mast) this._collide(b);
+    for (const p of parts) {
+      const cx = p.R.reduce((s, q) => s + q[0], 0) / p.R.length, cz = p.R.reduce((s, q) => s + q[1], 0) / p.R.length;
+      const o = this._at(cx, cz).find((b) => b.R && !b.part && inB(b, cx, cz)) || this._at(p.R[0][0], p.R[0][1]).find((b) => b.R && !b.part && inB(b, ...p.R[0]));
+      p.part = true;
+      if (o) {
+        if (!p.base) o.covered = (o.covered || 0) + p.A;
+        for (const k of ['building', 'amenity', 'religion', 'building:colour', 'building:material', 'roof:colour', 'roof:material']) if (o.t[k] && !p.t[k]) p.t = { ...p.t, [k]: o.t[k] };
+      } else this._collide(p);
+    }
+    yield;
+    for (const b of [...outlines, ...parts]) {
+      if (b.covered > b.A * 0.45) continue;
+      const k = Math.floor(b.R[0][0] / CELL) + ',' + Math.floor(b.R[0][1] / CELL);
+      if (!cells.has(k)) cells.set(k, []);
+      cells.get(k).push(b);
     }
     for (const [k, list] of cells) {
       const [x, z] = k.split(',').map((v) => (+v + 0.5) * CELL);
@@ -161,10 +242,11 @@ totalEmissiveRadiance += winGlow;`);
     for (const [k, list] of st) { const [x, z] = k.split(',').map((v) => (+v + 0.5) * 200); this.jobs.push({ x, z, late: 400, run: this._street(list) }); }
   }
 
+  _collide(b) { for (let i = Math.floor(b.bbox.minX / GRID); i <= Math.floor(b.bbox.maxX / GRID); i++) for (let j = Math.floor(b.bbox.minZ / GRID); j <= Math.floor(b.bbox.maxZ / GRID); j++) this._put(i, j, b); }
   _put(i, j, o) { const k = i + ',' + j; let l = this.grid.get(k); if (!l) this.grid.set(k, (l = [])); l.push(o); }
   _at(x, z) { return this.grid.get(Math.floor(x / GRID) + ',' + Math.floor(z / GRID)) || []; }
   inBuilding(x, z) {
-    for (const b of this._at(x, z)) if (b.R && x > b.bbox.minX && x < b.bbox.maxX && z > b.bbox.minZ && z < b.bbox.maxZ && inRing(b.R, x, z)) return true;
+    for (const b of this._at(x, z)) if (b.R && x > b.bbox.minX && x < b.bbox.maxX && z > b.bbox.minZ && z < b.bbox.maxZ && inB(b, x, z)) return true;
     return false;
   }
 
@@ -176,10 +258,10 @@ totalEmissiveRadiance += winGlow;`);
         if (Math.abs(al) < 2.6 && Math.abs(la) < 1.25) { const s = Math.sign(la) || 1; return { tx: b.tx, tz: b.tz, nx: -b.tz * s, nz: b.tx * s }; }
         continue;
       }
-      if (b.open || x < b.bbox.minX || x > b.bbox.maxX || z < b.bbox.minZ || z > b.bbox.maxZ || !inRing(b.R, x, z)) continue;
+      if (b.open || x < b.bbox.minX || x > b.bbox.maxX || z < b.bbox.minZ || z > b.bbox.maxZ || !inB(b, x, z)) continue;
       let best = null, bd = Infinity;
-      for (let i = 0; i < b.R.length; i++) {
-        const p = b.R[i], q = b.R[(i + 1) % b.R.length], dx = q[0] - p[0], dz = q[1] - p[1], L = Math.hypot(dx, dz) || 1, tx = dx / L, tz = dz / L;
+      for (const E of [b.R, ...b.holes]) for (let i = 0; i < E.length; i++) {
+        const p = E[i], q = E[(i + 1) % E.length], dx = q[0] - p[0], dz = q[1] - p[1], L = Math.hypot(dx, dz) || 1, tx = dx / L, tz = dz / L;
         const u = Math.max(0, Math.min(L, (x - p[0]) * tx + (z - p[1]) * tz)), d = Math.hypot(p[0] + tx * u - x, p[1] + tz * u - z);
         if (d < bd) { bd = d; best = { tx, tz, nx: tz, nz: -tx }; }
       }
@@ -195,7 +277,7 @@ totalEmissiveRadiance += winGlow;`);
     for (const a of list) {
       const b = a.bbox;
       if (x < b.minX || x > b.maxX || z < b.minZ || z > b.maxZ) continue;
-      for (const R of a.rings) if (inRing(R, x, z)) { if (a.water) return a; hit = a; break; }
+      for (const R of a.rings) if (inRing(R, x, z) && !a.holes.some((h) => inRing(h, x, z))) { if (a.water) return a; hit = a; break; }
     }
     return hit;
   }
@@ -208,45 +290,136 @@ totalEmissiveRadiance += winGlow;`);
       [a, b, c].forEach((p, i) => { pos.push(p[0] - X, p[1], p[2] - Z); nor.push(x / l, y / l, z / l); col.push(k.r, k.g, k.b); wall.push(...(w ? w[i] : [0, 0, -1, 0])); seed.push(sd); });
     };
     let n = 0;
+    const v = (p, y) => [p[0], y, p[1]];
+    // Ring in Stufen zur Mitte hin verkleinern: Pyramide, Kuppel, Zwiebel, Turm ... prof = [[Faktor, Hoehe], ...]
+    const lathe = (R, prof, k, sd, c = null) => {
+      c = c || [R.reduce((s, p) => s + p[0], 0) / R.length, R.reduce((s, p) => s + p[1], 0) / R.length];
+      const at = (p, f) => [c[0] + (p[0] - c[0]) * f, c[1] + (p[1] - c[1]) * f];
+      for (let q = 0; q < prof.length - 1; q++) for (let i = 0; i < R.length; i++) {
+        const a = R[i], b = R[(i + 1) % R.length], [f0, y0] = prof[q], [f1, y1] = prof[q + 1];
+        if (f0 > 0) { const m = v(at(a, f1), y1); tri(v(at(a, f0), y0), m, v(at(b, f0), y0), k, null, sd); }
+        if (f1 > 0) tri(v(at(b, f0), y0), v(at(a, f1), y1), v(at(b, f1), y1), k, null, sd);
+      }
+    };
+    const DOME = (y, h) => [0, 0.2, 0.42, 0.62, 0.8, 0.93, 1].map((a) => [Math.cos(a * 1.5708), y + Math.sin(a * 1.5708) * h]);
+    const ONION = (y, h) => [[1, 0], [1.18, 0.16], [1.12, 0.34], [0.72, 0.52], [0.3, 0.68], [0.1, 0.84], [0, 1]].map(([f, q]) => [f, y + q * h]);
+    const square = (x, z, ax, az, r) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [x + (ax * a - az * b) * r, z + (az * a + ax * b) * r]);
+    // Turm mit Schalloeffnungen und Uhr; spire: Hoehe der Spitze
+    const tower = (x, z, ax, az, r, y0, y1, spire, k, rc, clock, onion = false) => {
+      const S = square(x, z, ax, az, r);
+      lathe(S, [[1, y0], [1, y1]], k, 0); lathe(S, [[1.1, y1 - 0.5], [1.1, y1]], k, 0);
+      lathe(S, onion ? ONION(y1, spire) : [[1.1, y1], [0, y1 + spire]], rc, 0);
+      for (let i = 0; i < 4; i++) {
+        const nx = (S[i][0] + S[(i + 1) % 4][0]) / 2 - x, nz = (S[i][1] + S[(i + 1) % 4][1]) / 2 - z, o = 1 + 0.05 / r, tx = -nz / r, tz = nx / r;
+        const quad = (h0, h1, w, c) => { const X = x + nx * o, Z = z + nz * o, a = [X - tx * w, h0, Z - tz * w], b = [X - tx * w, h1, Z - tz * w], d = [X + tx * w, h1, Z + tz * w], e = [X + tx * w, h0, Z + tz * w]; tri(a, b, d, c, null, 0); tri(a, d, e, c, null, 0); };
+        quad(y1 - r * 1.9 - 0.8, y1 - 1, r * 0.32, DARK);
+        if (clock) quad(y1 - r * 3.4 - 0.8, y1 - r * 2.2 - 0.8, r * 0.6, CLOCK);
+      }
+    };
     for (const b of list) {
       if (++n % 6 === 0) yield;
-      const { R, t, A, h } = b, m = R.length;
-      // Strasse fuehrt hindurch (Torbogen, Ueberbauung): nicht als Hindernis werten
+      const { R, holes, t, A, h } = b, m = R.length, type = t.building || t['building:part'] || '';
       const cx = (b.bbox.minX + b.bbox.maxX) / 2, cz = (b.bbox.minZ + b.bbox.maxZ) / 2, rad = Math.max(b.bbox.maxX - b.bbox.minX, b.bbox.maxZ - b.bbox.minZ) / 2;
-      net.forEachSeg(cx, cz, Math.min(rad, 120), (r, i) => { if (!b.open && !r.tunnel && inRing(R, (r.x[i] + r.x[i + 1]) / 2, (r.z[i] + r.z[i + 1]) / 2)) b.open = true; });
-      // Hoehe
-      const type = t.building, small = /^(garage|garages|shed|hut|carport|kiosk|greenhouse|service)$/.test(type) || A < 35;
-      const house = /^(house|detached|semidetached_house|terrace|bungalow|villa)$/.test(type) || (type === 'yes' && A < 130);
-      const lv = parseFloat(t['building:levels']);
-      let H = parseFloat(t.height) || (lv ? lv * FLOOR + 0.8 : small ? 2.8 : house ? 6.4 : /^(industrial|warehouse|retail|supermarket|hangar)$/.test(type) ? 7 + h * 3 : 11 + Math.floor(h * 4) * FLOOR);
-      H = Math.max(2.4, Math.min(H, 450));
       let lo = Infinity, hi = -Infinity;
       for (let i = 0; i < m; i += Math.max(1, Math.floor(m / 6))) { const g = this.world.terrain.ground(R[i][0], R[i][1]).h; lo = Math.min(lo, g); hi = Math.max(hi, g); }
-      const y0 = hi, top = y0 + H, bot = lo - 2.5;
-      const office = H > 34 || /^(office|commercial|retail|industrial|hospital|government)$/.test(type);
-      const pal = office ? OFFICE : WALLS, k = pal[Math.floor(h * 977) % pal.length].clone().multiplyScalar(0.92 + 0.16 * hash2(h * 1e6, 3));
-      const sd = (Math.floor(h * 31) + (office ? 0.55 : 0.05) + 0.4 * hash2(h * 1e6, 9)) / 8 % 4;
-      const pitched = m === 4 && !office && H < 26 && !small && !/^(flat)$/.test(t['roof:shape'] || '');
-      const e = (i) => Math.hypot(R[(i + 1) % 4][0] - R[i][0], R[(i + 1) % 4][1] - R[i][1]);
-      let eave = top, o = 0, rh = 0;
-      if (pitched) { o = e(0) + e(2) >= e(1) + e(3) ? 0 : 1; rh = Math.min(5, 0.42 * Math.min(e(o + 1), e((o + 3) % 4))); eave = lv ? top : top - rh * 0.4; }
-      const wh = eave - y0;
-      for (let i = 0; i < m; i++) {
-        const p = R[i], q = R[(i + 1) % m], L = Math.hypot(q[0] - p[0], q[1] - p[1]);
-        const a = [p[0], bot, p[1]], c = [p[0], eave, p[1]], d = [q[0], eave, q[1]], f = [q[0], bot, q[1]], z = small ? -1 : L;
-        const wa = [0, bot - y0, z, wh], wc = [0, wh, z, wh], wd = [L, wh, z, wh], wf = [L, bot - y0, z, wh];
-        tri(a, c, d, k, [wa, wc, wd], sd); tri(a, d, f, k, [wa, wd, wf], sd);
+      const wallTag = tagColor(t['building:colour'], t['building:material']), roofTag = tagColor(t['roof:colour'], t['roof:material']);
+      // --- Schornstein, Turm, Wasserturm, Obelisk ---
+      if (b.mast) {
+        const kind = t.man_made, H = Math.min(400, meters(t.height) || { chimney: 40, water_tower: 30, obelisk: 20 }[kind] || 45), r = Math.min(12, meters(t.diameter) / 2 || (A ? Math.sqrt(A / Math.PI) : { chimney: 1.6, water_tower: 2.4, obelisk: 1.2 }[kind] || 2.2));
+        const g = ngon(cx, cz, r, kind === 'obelisk' ? 4 : 12), y = lo - 1, Y = hi + H, k = wallTag || (kind === 'chimney' ? C(0xa5614a) : C(0xc4c2bb));
+        if (kind === 'water_tower') lathe(g, [[0.8, y], [0.7, Y - H * 0.32], [1.9, Y - H * 0.2], [1.9, Y - H * 0.06], [0, Y]], k, 0);
+        else if (kind === 'chimney') { lathe(g, [[1, y], [0.68, Y], [0.45, Y], [0.45, Y - 2]], k, 0); lathe(g, [[0.75, Y - 6], [0.73, Y - 4]], CLOCK, 0); }
+        else if (kind === 'obelisk') lathe(g, [[1, y], [0.6, Y - r * 1.5], [0, Y]], k, 0);
+        else lathe(g, /communication/.test(t['tower:type'] || '') ? [[1, y], [0.5, hi + H * 0.62], [1.9, hi + H * 0.64], [1.9, hi + H * 0.7], [0.4, hi + H * 0.72], [0.12, Y]] : [[1, y], [0.9, Y - r * 1.6], [1.15, Y - r * 1.6], [1.15, Y - r], [0, Y]], k, 0);
+        continue;
       }
-      if (pitched) {
-        const rc = TILE_ROOF[Math.floor(h * 7919) % TILE_ROOF.length], P = [0, 1, 2, 3].map((i) => R[(i + o) % 4]), v = (p, y) => [p[0], y, p[1]], mid = (p, q) => [(p[0] + q[0]) / 2, eave + rh, (p[1] + q[1]) / 2];
-        const r1 = mid(P[1], P[2]), r0 = mid(P[3], P[0]);
-        tri(v(P[0], eave), r0, r1, rc, null, sd); tri(v(P[0], eave), r1, v(P[1], eave), rc, null, sd);
-        tri(v(P[2], eave), r1, r0, rc, null, sd); tri(v(P[2], eave), r0, v(P[3], eave), rc, null, sd);
-        tri(v(P[1], eave), r1, v(P[2], eave), k, null, sd); tri(v(P[3], eave), r0, v(P[0], eave), k, null, sd);
-      } else {
-        const rc = FLAT_ROOF[Math.floor(h * 7919) % FLAT_ROOF.length];
-        for (const [i, j, l] of THREE.ShapeUtils.triangulateShape(R.map((p) => new THREE.Vector2(p[0], p[1])), [])) tri([R[i][0], top, R[i][1]], [R[l][0], top, R[l][1]], [R[j][0], top, R[j][1]], rc, null, sd);
-      }
+      // Strasse fuehrt hindurch (Torbogen, Ueberbauung): nicht als Hindernis werten
+      net.forEachSeg(cx, cz, Math.min(rad, 120), (r, i) => { if (!b.open && !r.tunnel && inB(b, (r.x[i] + r.x[i + 1]) / 2, (r.z[i] + r.z[i + 1]) / 2)) b.open = true; });
+      const small = /^(garage|garages|shed|hut|carport|kiosk|greenhouse|glasshouse|service|toilets)$/.test(type) || (A < 35 && !b.part);
+      const house = /^(house|detached|semidetached_house|terrace|bungalow|villa|farm)$/.test(type) || (type === 'yes' && A < 130);
+      const worship = /^(church|cathedral|chapel|basilica|mosque|synagogue|temple|shrine|minster)$/.test(type) || t.amenity === 'place_of_worship';
+      const domed = worship && (/^(mosque|synagogue|temple)$/.test(type) || /^(muslim|jewish|hindu|sikh)$/.test(t.religion || ''));
+      const box = worship || /^(townhall|stadium)$/.test(t.amenity || type) || type === 'stadium' ? obb(R) : null;
+      const chapel = type === 'chapel' || A < 160, church = worship && !b.part && !!box, civic = !b.part && box && t.amenity === 'townhall';
+      // --- Hoehe ---
+      const lv = parseFloat(t['building:levels']), tagH = meters(t.height), rlv = parseFloat(t['roof:levels']) || 0;
+      let H = tagH || (lv ? lv * FLOOR + 0.8 : small ? 2.8 : house ? 6.4 : /^(industrial|warehouse|retail|supermarket|hangar)$/.test(type) ? 7 + h * 3 : 11 + Math.floor(h * 4) * FLOOR);
+      if (church) { const w = box.w * 2; H = chapel ? Math.max(4, Math.min(7, w * 0.6)) : Math.max(8, Math.min(20, tagH && tagH < 25 ? tagH * 0.75 : w * 0.62)); }
+      H = Math.max(b.base ? b.base + 0.3 : 2.4, Math.min(H, 830));
+      const y0 = hi, bot = b.base ? y0 + b.base : lo - 2.5, foot = y0 + (b.base || 0);
+      const office = !worship && ((H > 34 && !b.part) || /^(office|commercial|retail|industrial|hospital|government|train_station|supermarket)$/.test(type) || t['building:material'] === 'glass');
+      const pal = worship ? STONE : office ? OFFICE : WALLS, k = wallTag || pal[Math.floor(h * 977) % pal.length].clone().multiplyScalar(0.92 + 0.16 * hash2(h * 1e6, 3));
+      const sd = worship ? 9 + h * 0.9 : ((Math.floor(h * 31) + (office ? 0.55 : 0.05) + 0.4 * hash2(h * 1e6, 9)) / 8) % 4;
+      // --- Dachform ---
+      let shape = t['roof:shape'] || '';
+      if (!shape) shape = m === 4 && !office && H < 26 && !small && !b.part ? 'gabled' : 'flat';
+      if (church) shape = domed ? 'flat' : holes.length ? 'flat' : 'gabled';
+      if (type === 'stadium') shape = 'bowl';
+      if (/half-|side_hipped|gambrel|saltbox|round|double_saltbox|crosspitched/.test(shape)) shape = 'gabled';
+      if (shape === 'mansard' || (shape === 'hipped' && m !== 4)) shape = 'mansard';
+      if (shape === 'cone') shape = 'pyramidal';
+      if (holes.length && shape !== 'flat' && shape !== 'bowl') shape = 'flat';
+      if (!/^(gabled|hipped|mansard|pyramidal|dome|onion|bowl)$/.test(shape)) shape = 'flat';
+      const o = shape === 'gabled' || shape === 'hipped' ? box || obb(R) : null;
+      if (!o && (shape === 'gabled' || shape === 'hipped')) shape = 'flat';
+      const width = o ? o.w * 2 : Math.sqrt(A);
+      let rh = shape === 'flat' || shape === 'bowl' ? 0 : meters(t['roof:height']) || (rlv ? rlv * 2.8 : { gabled: Math.min(church ? 11 : 5, (church ? 0.55 : 0.42) * width), hipped: Math.min(5, 0.4 * width), mansard: Math.min(3.4, 0.2 * width), pyramidal: width * 0.5, dome: width * 0.5, onion: width * 1.1 }[shape]);
+      const taken = tagH && !church ? rh : lv || church ? 0 : rh * 0.4; // Gesamthoehe aus OSM schliesst das Dach ein
+      const top = y0 + H, eave = Math.max(foot + 0.05, top - taken);
+      if (tagH && !church) rh = Math.max(0, top - eave);
+      const rc = roofTag || (worship ? (h > 0.6 ? COPPER : h > 0.3 ? SLATE : TILE_ROOF[Math.floor(h * 7919) % 3]) : shape === 'dome' || shape === 'onion' ? COPPER : shape === 'flat' ? FLAT_ROOF[Math.floor(h * 7919) % FLAT_ROOF.length] : TILE_ROOF[Math.floor(h * 7919) % TILE_ROOF.length]);
+      const lat = o ? (p) => -(p[0] - o.x) * o.az + (p[1] - o.z) * o.ax : null;
+      const quadHip = shape === 'hipped';
+      const ridge = shape === 'gabled' ? (p) => eave + rh * Math.max(0, 1 - Math.abs(lat(p)) / o.w) : () => eave;
+      // --- Waende ---
+      const wh = eave - foot, zf = small ? -1 : 1;
+      const walls = (E) => {
+        for (let i = 0; i < E.length; i++) {
+          let p = E[i]; const e = E[(i + 1) % E.length], L = Math.hypot(e[0] - p[0], e[1] - p[1]);
+          const seg = [p];
+          if (shape === 'gabled') { const u = lat(p), w = lat(e); if (u * w < 0) { const f = u / (u - w); seg.push([p[0] + (e[0] - p[0]) * f, p[1] + (e[1] - p[1]) * f]); } }
+          seg.push(e);
+          let s0 = 0;
+          for (let j = 1; j < seg.length; j++) {
+            const q = seg[j], s1 = s0 + Math.hypot(q[0] - p[0], q[1] - p[1]), yp = ridge(p), yq = ridge(q), z = L * zf;
+            const a = v(p, bot), c = v(p, yp), d = v(q, yq), f = v(q, bot), wa = [s0, bot - foot, z, wh], wc = [s0, yp - foot, z, wh], wd = [s1, yq - foot, z, wh], wf = [s1, bot - foot, z, wh];
+            tri(a, c, d, k, [wa, wc, wd], sd); tri(a, d, f, k, [wa, wd, wf], sd);
+            p = q; s0 = s1;
+          }
+        }
+      };
+      walls(R); for (const E of holes) walls(E);
+      const flat = (E, H2, y, c, up = true) => { const all = [...E, ...H2.flat()]; for (const [i, j, l] of THREE.ShapeUtils.triangulateShape(E.map((p) => new THREE.Vector2(p[0], p[1])), H2.map((q) => q.map((p) => new THREE.Vector2(p[0], p[1]))))) { const P = [i, up ? l : j, up ? j : l].map((q) => v(all[q], typeof y === 'function' ? y(all[q]) : y)); tri(P[0], P[1], P[2], c, null, sd); } };
+      if (b.base) flat(R, holes, foot, k, false);
+      // --- Dach ---
+      if (shape === 'gabled') for (const s of [-1, 1]) { const P = half(R, lat, s); if (P.length > 2) flat(P, [], ridge, rc); }
+      else if (quadHip) {
+        const e = (i) => Math.hypot(R[(i + 1) % 4][0] - R[i][0], R[(i + 1) % 4][1] - R[i][1]), q = e(0) + e(2) >= e(1) + e(3) ? 0 : 1, P = [0, 1, 2, 3].map((i) => R[(i + q) % 4]);
+        const f = Math.min(0.5, (e((q + 1) % 4) / 2) / (e(q) || 1)), M = (a, c) => [(a[0] + c[0]) / 2, (a[1] + c[1]) / 2], a = M(P[3], P[0]), c = M(P[1], P[2]);
+        const r0 = v([a[0] + (c[0] - a[0]) * f, a[1] + (c[1] - a[1]) * f], eave + rh), r1 = v([c[0] + (a[0] - c[0]) * f, c[1] + (a[1] - c[1]) * f], eave + rh);
+        tri(v(P[0], eave), r0, r1, rc, null, sd); tri(v(P[0], eave), r1, v(P[1], eave), rc, null, sd); tri(v(P[1], eave), r1, v(P[2], eave), rc, null, sd);
+        tri(v(P[2], eave), r1, r0, rc, null, sd); tri(v(P[2], eave), r0, v(P[3], eave), rc, null, sd); tri(v(P[3], eave), r0, v(P[0], eave), rc, null, sd);
+      } else if (shape === 'pyramidal') lathe(R, [[1, eave], [0, eave + rh]], rc, sd);
+      else if (shape === 'dome') lathe(R, DOME(eave, rh), rc, sd);
+      else if (shape === 'onion') lathe(R, ONION(eave, rh), rc, sd);
+      else if (shape === 'mansard') { const f = Math.max(0.5, 1 - (2.2 * rh) / width), c = [R.reduce((s, p) => s + p[0], 0) / m, R.reduce((s, p) => s + p[1], 0) / m]; lathe(R, [[1, eave], [f, eave + rh]], rc, sd, c); flat(R.map((p) => [c[0] + (p[0] - c[0]) * f, c[1] + (p[1] - c[1]) * f]), [], eave + rh, rc); }
+      else if (shape === 'bowl') { lathe(R, [[1, eave], [0.94, eave], [0.62, foot + 1.5]], C(0x9aa4b4), sd); const c = [R.reduce((s, p) => s + p[0], 0) / m, R.reduce((s, p) => s + p[1], 0) / m]; flat(R.map((p) => [c[0] + (p[0] - c[0]) * 0.63, c[1] + (p[1] - c[1]) * 0.63]), [], foot + 1.5, LAWN); }
+      else flat(R, holes, top, rc);
+      // --- Besonderes ---
+      if (church && domed) {
+        const r = Math.min(box.w, box.l) * 0.55, g = ngon(box.x, box.z, r, 16);
+        lathe(g, [[1, top - 0.5], [1, top + r * 0.45]], k, 0); lathe(g, DOME(top + r * 0.45, r), roofTag || COPPER, 0);
+        if (type === 'mosque' || t.religion === 'muslim') { const q = ngon(box.x + box.ax * box.l * 0.9 - box.az * box.w * 0.9, box.z + box.az * box.l * 0.9 + box.ax * box.w * 0.9, 1.3, 10), T = Math.max(tagH, H * 2.2); lathe(q, [[1, bot], [0.85, y0 + T * 0.72], [1.35, y0 + T * 0.74], [1.35, y0 + T * 0.77], [0.7, y0 + T * 0.78], [0.7, y0 + T * 0.88], [0, y0 + T]], k, 0); }
+      } else if (church && !chapel) {
+        // Kirchturm meist im Westen
+        const s = Math.abs(box.ax) > 0.25 ? -Math.sign(box.ax) : h > 0.5 ? 1 : -1, big = type === 'cathedral' || type === 'basilica' || A > 1900, r = Math.max(2, Math.min(big ? 5 : 4.2, box.w * (big ? 0.3 : 0.36)));
+        const T = Math.max(tagH > 25 ? tagH - r * 4 : 0, (eave + rh - y0) * (big ? 1.45 : 1.3));
+        for (const q of big ? [-1, 1] : [0]) {
+          const d = (box.l - r) * s, e = q * Math.min(box.w - r, r * 1.6);
+          tower(box.x + box.ax * d - box.az * e, box.z + box.az * d + box.ax * e, box.ax, box.az, r, bot, y0 + T, r * (h > 0.75 ? 2.4 : 4), k, rc, true, h > 0.75);
+        }
+      } else if (church) tower(box.x - box.ax * box.l * 0.6, box.z - box.az * box.l * 0.6, box.ax, box.az, 0.8, eave, eave + rh + 2, 2.4, k, rc, false);
+      else if (civic) { const r = Math.max(2.4, Math.min(5, Math.sqrt(A) * 0.09)); if (holes.every((q) => !inRing(q, box.x, box.z)) && inRing(R, box.x, box.z)) tower(box.x, box.z, box.ax, box.az, r, top - 1, top + H * 0.75 + 6, r * 2.6, k, roofTag || COPPER, true); }
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
@@ -278,8 +451,8 @@ totalEmissiveRadiance += winGlow;`);
         if (r.walk && free(r, p.x, p.z, 0.5)) add(lamps, p, Math.atan2(-p.tx, -p.tz) + (side < 0 ? Math.PI : 0), -0.1);
         yield;
       }
-      if (!r.bridge && r.rank <= 3 && r.rank > 0) for (const side of [-1, 1]) for (let s = 13; s < r.length - 12; s += 6) {
-        if (hash2(Math.round(r.x[0] * 10) + s * 7, Math.round(r.z[0] * 10) + side * 13) > (r.rank === 1 ? 0.55 : 0.3)) continue;
+      if (this.parked && !r.bridge && r.rank <= 3 && r.rank > 0) for (const side of [-1, 1]) for (let s = 13; s < r.length - 12; s += 6) {
+        if (hash2(Math.round(r.x[0] * 10) + s * 7, Math.round(r.z[0] * 10) + side * 13) > (r.rank === 1 ? 0.55 : 0.3) * this.parked) continue;
         if (Math.abs((s % 32) - 16) < 3.2 && side > 0) continue; // Platz fuer die Laterne
         const p = place(s, side * (r.hw + 1.05));
         if (!free(r, p.x, p.z, 4) || !free(r, p.x + p.tx * 2.4, p.z + p.tz * 2.4, 2) || !free(r, p.x - p.tx * 2.4, p.z - p.tz * 2.4, 2)) continue;

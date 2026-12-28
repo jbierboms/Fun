@@ -6,6 +6,7 @@ import { SPECS } from './specs.js';
 import { Gearbox } from './gearbox.js';
 
 const G = 9.81;
+const REVERSE = 1.7; // m/s rueckwaerts, gut 6 km/h
 const SUSP = 9; // Eigenfrequenz der Federung (rad/s)
 
 export class Bike {
@@ -13,6 +14,7 @@ export class Bike {
     this.world = world;
     this.model = model;
     this.spec = SPECS[model.userData.type] || SPECS.sport;
+    this.hold = 0; // s, wie lange im Stand schon gebremst wird
     this.box = new Gearbox(this.spec, manual);
     this.pos = new THREE.Vector3();
     this.yaw = 0;
@@ -37,7 +39,8 @@ export class Bike {
   }
 
   get forward() { return new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)); }
-  get kmh() { return this.speed * 3.6; }
+  get kmh() { return Math.abs(this.speed) * 3.6; }
+  get reverse() { return this.speed < -0.05; }
 
   placeAt(x, y, z, yaw) {
     this.pos.set(x, y, z);
@@ -49,6 +52,14 @@ export class Bike {
   }
 
   _ground(x, z, y) {
+    if (this.world.city) {
+      const c = this.world.network.blend(x, z, y, null, this.surf?.road);
+      if (c && c.out <= 0.15) return { h: c.h, surf: c };
+      const g = this.world.terrain.ground(x, z).h;
+      // neben dem Gehweg sanft aufs Gelaende auslaufen statt ueber eine Kante
+      if (c && c.out < 3) { const t = (c.out - 0.15) / 2.85; return { h: lerp(c.h, g, t * t * (3 - 2 * t)), surf: null }; }
+      return { h: g, surf: null };
+    }
     const s = this.world.network.surface(x, z, y, 0.15, this.surf?.road);
     if (s) return { h: s.h, surf: s };
     return { h: this.world.terrain.ground(x, z).h, surf: null };
@@ -82,7 +93,12 @@ export class Bike {
     if (off) a -= 1.5 + 0.004 * v * v;
     if (this.frozen) a = -12;
     if (this.air) a = -0.002 * v * v;
-    v = Math.max(0, v + a * dt);
+    // Im Stand weiter bremsen = langsam rueckwaerts rollen (negatives Tempo)
+    this.hold = v < 0.05 && inp.brake > 0.25 && inp.throttle < 0.05 && !this.frozen && !this.air ? this.hold + dt : 0;
+    if (v < 0 || this.hold > 0.45) {
+      if (this.hold > 0.45) v = Math.max(-REVERSE * clamp(inp.brake * 1.2, 0.4, 1), v - 1.3 * dt);
+      else v = Math.min(0, v + (inp.throttle > 0.05 ? 5 : 2.5) * dt);
+    } else v = Math.max(0, v + a * dt);
     this.speed = v;
 
     // Lenken / Schräglage – Einspurmodell mit Countersteering (siehe dynamics.js)
@@ -178,7 +194,10 @@ export class Bike {
 
     // Steigung in Fahrtrichtung
     let grade;
-    if (g.surf) {
+    if (this.world.city) {
+      const e = 1.2, f = this._ground(nx + fx * e, nz + fz * e, py + 0.3).h, b = this._ground(nx - fx * e, nz - fz * e, py + 0.3).h;
+      grade = clamp((f - b) / (2 * e), -0.5, 0.5);
+    } else if (g.surf) {
       const r = g.surf.road, i = g.surf.i;
       grade = net.gradeAt(r, i, g.surf.t) * (fx * r.tx[i] + fz * r.tz[i]);
     } else {

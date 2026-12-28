@@ -27,6 +27,8 @@ const cityQuery = (b) => {
   const parts = [
     'way["highway"~"^(motorway|trunk|primary|secondary|tertiary|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link|unclassified|residential|living_street)$"]["area"!="yes"]',
     'way["building"]["building"!~"^(roof|no)$"]["location"!="underground"]', 'relation["building"]["type"="multipolygon"]',
+    'way["building:part"]["building:part"!~"^(roof|no)$"]', 'relation["building:part"]["type"="multipolygon"]',
+    'way["man_made"~"^(tower|chimney|water_tower|obelisk)$"]', 'node["man_made"~"^(tower|chimney|water_tower|obelisk)$"]',
     'way["leisure"~"^(park|garden|pitch)$"]', 'relation["leisure"="park"]["type"="multipolygon"]',
     'way["landuse"~"^(grass|forest|cemetery|meadow|recreation_ground|village_green)$"]',
     'way["natural"~"^(water|wood)$"]', 'relation["natural"="water"]["type"="multipolygon"]', 'node["natural"="tree"]',
@@ -74,10 +76,37 @@ export async function fetchWays(bb, { mock = false, city = false, onStatus } = {
   throw lastErr;
 }
 
-// Ortssuche ueber Nominatim
-export async function searchPlace(text) {
-  const url = 'https://nominatim.openstreetmap.org/search?format=json&limit=5&q=' + encodeURIComponent(text);
-  const res = await fetch(url, { headers: { 'Accept-Language': 'de' } });
-  if (!res.ok) throw new Error('Suche fehlgeschlagen');
-  return (await res.json()).map((r) => ({ name: r.display_name, lat: +r.lat, lon: +r.lon }));
+// Adresssuche: "Strasse Hausnummer, Ort", Ort oder "Breite, Laenge".
+// near = {lat, lon}: Treffer in der Naehe bevorzugen. Rueckgabe [{name, sub, lat, lon, street, exact}]
+export async function searchPlace(text, near = null) {
+  const m = text.match(/^\s*(-?\d+(?:\.\d+)?)\s*[,; ]\s*(-?\d+(?:\.\d+)?)\s*$/);
+  if (m && Math.abs(m[1]) <= 90 && Math.abs(m[2]) <= 180) return [{ name: `${m[1]}, ${m[2]}`, sub: 'Koordinaten', lat: +m[1], lon: +m[2], street: '', exact: true }];
+  const wantNr = /\p{L}[^,]*\s\d+\s*[a-z]?\s*(,|$)/iu.test(text);
+  const make = (a, lat, lon, full) => {
+    const street = a.road || a.pedestrian || '', nr = a.house_number || '', town = a.city || a.town || a.village || a.municipality || a.county || '';
+    const parts = (full || '').split(',').map((v) => v.trim());
+    const head = street ? `${street}${nr ? ' ' + nr : ''}` : parts[0], sub = [[a.postcode, town].filter(Boolean).join(' '), a.suburb && a.suburb !== town ? a.suburb : '', a.country].filter(Boolean).join(', ');
+    return { name: town && town !== head ? `${head}, ${town}` : head, sub: (parts[0] && parts[0] !== nr && parts[0] !== street && parts[0] !== head ? parts[0] + ' · ' : '') + sub, lat: +lat, lon: +lon, street, exact: !wantNr || !!nr };
+  };
+  const nominatim = async () => {
+    const box = near ? `&viewbox=${near.lon - 0.25},${near.lat + 0.17},${near.lon + 0.25},${near.lat - 0.17}` : '';
+    const res = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=6${box}&q=${encodeURIComponent(text)}`, { headers: { 'Accept-Language': 'de' } });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    return (await res.json()).map((r) => make(r.address || {}, r.lat, r.lon, r.display_name));
+  };
+  const photon = async () => {
+    const res = await fetch(`https://photon.komoot.io/api/?limit=6&lang=de${near ? `&lat=${near.lat}&lon=${near.lon}` : ''}&q=${encodeURIComponent(text)}`);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    return (await res.json()).features.map(({ properties: p, geometry: g }) => make({ road: p.street || (p.type === 'street' ? p.name : ''), house_number: p.housenumber, city: p.city || (p.type === 'city' ? p.name : ''), postcode: p.postcode, country: p.country }, g.coordinates[1], g.coordinates[0], p.name || ''));
+  };
+  let list = [], err = null;
+  // Kennt der erste Dienst die Hausnummer nicht, darf der zweite es versuchen
+  for (const f of [nominatim, photon]) {
+    try { list = [...list, ...(await f())]; } catch (e) { err = e; console.warn('Adresssuche', e.message); }
+    if (list.some((r) => r.exact)) break;
+  }
+  if (!list.length && err) throw err;
+  const seen = new Set();
+  return list.sort((a, b) => b.exact - a.exact).filter((r) => { const k = r.name + r.lat.toFixed(3) + r.lon.toFixed(3); return !seen.has(k) && seen.add(k); }).slice(0, 7)
+    .map((r) => (r.exact ? r : { ...r, sub: 'Hausnummer nicht gefunden · ' + r.sub }));
 }
