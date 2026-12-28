@@ -46,6 +46,8 @@ Fahrleistung, Schräglagengrenze, Getriebe und Klang stehen in `src/specs.js`.
 | VR-Menü | Y oder einen Stick drücken: Ort, Strecke, Motorrad, Kamera, Schaltung usw. wechseln, ohne VR zu verlassen. Bedienung mit Zeigen + Trigger oder Stick + A |
 | VR-Tasten | B zurück/Neustart, A/X Ansicht zentrieren. Bei Handschaltung: A hoch, X runter, am Lenker auch Stick hoch/runter |
 
+**Kamera folgt (VR-Menü):** direkt, mittel oder weich. Kippt die Sicht mit dem Motorrad, folgt der Blick der Schräglage gedämpft, der Sitzpunkt bleibt eng am Motorrad.
+
 **Rückwärts:** Im Stand weiter bremsen, dann rollt das Motorrad langsam zurück (gut 6 km/h).
 
 **Motorrad und Grafik wechseln:** Im VR-Menü „Motorrad und Grafik …“, am Bildschirm der gleichnamige Knopf. Danach geht es an derselben Stelle weiter; ein Rennen beginnt von vorn.

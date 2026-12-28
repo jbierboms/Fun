@@ -23,14 +23,14 @@ import { Land } from './land.js';
 import { Signs } from './signs.js';
 import { VrMenu, LoadScene } from './vrmenu.js';
 import { PLACES, CITIES, TRACKS } from './tracks.js';
-import { formatTime } from './util.js';
+import { Spring, formatTime } from './util.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 
 // ---------- Einstellungen ----------
 const SETTINGS_KEY = 'avr-settings';
-const defaults = { mode: 'free', place: 'fra', track: 'avus', palette: 'abend', traffic: true, vignette: 0.6, cam: 'horizont', gearbox: 'auto', city: 'berlin', customCity: null, parked: 'wenig', gfx: 'mittel', sens: 1, livery: 'rot', bike: 'sport', custom: null };
+const defaults = { mode: 'free', place: 'fra', track: 'avus', palette: 'abend', traffic: true, vignette: 0.6, cam: 'horizont', camSoft: 'mittel', gearbox: 'auto', city: 'berlin', customCity: null, parked: 'wenig', gfx: 'mittel', sens: 1, livery: 'rot', bike: 'sport', custom: null };
 let settings = { ...defaults };
 try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}')); } catch { /* egal */ }
 if (settings.tilt) settings.cam = 'leicht'; // alte Einstellung
@@ -204,6 +204,7 @@ function setupRenderer() {
 }
 
 const CAMS = [['horizont', 'Horizont bleibt gerade'], ['leicht', 'neigt sich leicht mit'], ['starr', 'starr mit dem Motorrad']];
+const SOFT = { direkt: 14, mittel: 6.5, weich: 4 }; // wie traege der Blick der Schraeglage folgt
 const GEARS = [['auto', 'Automatik'], ['manuell', 'von Hand']];
 
 function setupVrMenu() {
@@ -244,6 +245,7 @@ function setupVrMenu() {
     { label: G?.race ? 'Rennen neu starten' : 'Zurück auf die Straße', run: () => { if (G.race) { G.race.reset(); G.traffic.clear(); } else respawnFree(G.world, G.bike); resume(); } },
     { label: 'Ansicht zentrieren', run: () => { G.recenter = 1; resume(); } },
     { label: 'Kamera', ...live('cam', CAMS) },
+    { label: 'Kamera folgt', ...live('camSoft', [['direkt', 'direkt'], ['mittel', 'mittel'], ['weich', 'weich']]) }, // wirkt nur, wenn die Kamera mitkippt
     { label: 'Schaltung', ...live('gearbox', GEARS, applyGearbox) },
     { label: 'VR-Lenkung', value: () => Math.round(settings.sens * 100) + ' %', step: (d) => { settings.sens = clamp(Math.round((settings.sens + d * 0.1) * 100) / 100, 0.4, 1.6); input.sensitivity = settings.sens; save(); } },
     { label: 'Vignette', ...live('vignette', [[0, 'aus'], [0.35, 'schwach'], [0.6, 'mittel'], [1, 'stark']]) },
@@ -621,6 +623,7 @@ async function start(at = null) {
   renderer.domElement.addEventListener('dblclick', () => { look.yaw = 0; look.pitch = -0.06; }, on);
 
   let camMode = 'cockpit';
+  const seatRoll = new Spring(), viewRoll = new Spring(), seatPitch = new Spring(bike.pitch), viewPitch = new Spring(bike.pitch), seatE = new THREE.Euler(), seatP = new THREE.Vector3();
   let tileCheck = 0;
   let lastSpeed = 0;
   let accel = 0, trip = 0, rumble = 0;
@@ -683,7 +686,14 @@ async function start(at = null) {
     // Kamera-Rig folgt dem Motorrad
     rig.position.copy(bike.pos);
     const tilt = camMode === 'chase' && !xr ? 0.25 : settings.cam === 'starr' ? 1 : xr ? (settings.cam === 'leicht' ? 0.6 : 0) : 0.55;
-    rig.rotation.set(bike.pitch, bike.yaw, -bike.lean * tilt, 'YXZ');
+    // Der Sitzpunkt folgt dem Motorrad eng, der Blick neigt sich gedaempft hinterher (Zittern der Haende bleibt draussen)
+    const soft = SOFT[settings.camSoft] ?? SOFT.mittel, fixed = settings.cam === 'starr', roll = -bike.lean * tilt;
+    const sr = seatRoll.to(roll, 20, dt), vr = viewRoll.to(roll, soft, dt), sp = seatPitch.to(bike.pitch, 30, dt), vp = viewPitch.to(bike.pitch, soft, dt);
+    rig.rotation.set(fixed ? vp : bike.pitch, bike.yaw, vr, 'YXZ');
+    if (xr || camMode === 'cockpit') {
+      seatP.copy(EYE).applyEuler(seatE.set(fixed ? sp : bike.pitch, bike.yaw, sr, 'YXZ'));
+      rig.position.add(seatP).sub(seatP.copy(EYE).applyEuler(rig.rotation));
+    }
     model.userData.showRider(camMode === 'chase' && !xr);
     if (xr) {
       if (G.recenter) {

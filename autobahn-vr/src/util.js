@@ -33,6 +33,16 @@ export const wrapAngle = (a) => {
   return a;
 };
 
+// Kritisch gedaempfte Feder: folgt ohne Ueberschwingen und ohne Knick im Tempo. w = Eigenfrequenz (rad/s)
+export class Spring {
+  constructor(x = 0) { this.x = x; this.v = 0; }
+  to(target, w, dt) {
+    const e = this.x - target, c = this.v + w * e, k = Math.exp(-w * dt);
+    this.x = target + (e + c * dt) * k; this.v = (this.v - w * c * dt) * k;
+    return this.x;
+  }
+}
+
 // Deterministischer Hash -> [0,1)
 export function hash2(x, y) {
   let h = (x | 0) * 374761393 + (y | 0) * 668265263;
