@@ -1,9 +1,10 @@
 // Instrumente am Lenker: TFT, analoge Rundinstrumente (echte 3D-Zeiger), Kontrollleuchten.
 import * as THREE from 'three';
 import { clamp, damp, formatTime } from './util.js';
+import { mergeStatic } from './merge.js';
 
 const FONT = '"Segoe UI", Roboto, system-ui, sans-serif';
-const TAU = Math.PI * 2;
+const TAU = Math.PI * 2, _c = new THREE.Color();
 
 function canvasTex(cw, ch) {
   const c = document.createElement('canvas'); c.width = cw; c.height = ch;
@@ -83,7 +84,7 @@ class Gauge {
     const cap = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.09, r * 0.11, r * 0.06, 24).rotateX(Math.PI / 2), std(cream ? 0xe6e9ee : 0x202226, 0.8, 0.25)); cap.position.z = r * 0.09; g.add(cap);
     // Glas
     const glass = new THREE.Mesh(new THREE.CircleGeometry(r, 40), new THREE.MeshPhysicalMaterial({ color: 0xffffff, transparent: true, opacity: 0.07, roughness: 0.02, metalness: 0, clearcoat: 1, depthWrite: false }));
-    glass.position.z = r * 0.13; glass.renderOrder = 3; g.add(glass);
+    glass.position.z = r * 0.13; glass.renderOrder = 3; g.add(glass); this.glass = glass;
     this.set(0);
   }
   set(v) { this.needle.rotation.z = A0 - clamp(v / this.max, 0, 1.02) * SWEEP; }
@@ -122,9 +123,9 @@ function plate(parent, w, h, d, r, mat, z) {
 }
 
 export class Instruments {
-  constructor(model, spec, { night = false } = {}) {
+  constructor(model, spec, { night = false, size = [1024, 0.066], lite = false } = {}) {
     const a = model.userData.dashAnchor, dim = night ? 0.6 : 1;
-    this.spec = spec; this.gauges = []; this.t = 1; this.rpm = 0;
+    this.spec = spec; this.gauges = []; this.t = 1; this.rate = size[1]; this.lite = lite; this.rpm = 0;
     const kRed = spec.redline / 1000;
     const black = std(0x15161a, 0.4, 0.45);
     const gearLcd = (ctx, s, w, h) => { text(ctx, s.gear, 26, h - 22, 66, '#142018', 'left', 800); text(ctx, s.raceTime != null ? formatTime(s.raceTime) : s.road || '– –', w - 20, h - 32, s.raceTime != null ? 38 : 34, '#142018', 'right', 700); };
@@ -155,21 +156,25 @@ export class Instruments {
     } else {
       const W = 0.25, H = 0.14;
       plate(a, W + 0.022, H + 0.026, 0.018, 0.016, black, -0.002).position.y = 0.004;
-      this.scr = canvasTex(1024, 574);
+      this.scr = canvasTex(size[0], Math.round((size[0] * 574) / 1024)); this.scr.ctx.scale(size[0] / 1024, size[0] / 1024);
       const m = new THREE.Mesh(new THREE.PlaneGeometry(W, H), unlit({ map: this.scr.tex })); m.position.z = 0.0015; m.material.color.setScalar(dim); a.add(m);
       this.draw = this.drawTft;
       this.leds(a, 11, H / 2 + 0.0085, 0.019, 0);
     }
     if (this.speedo) this.gauges.push(this.speedo); if (this.tacho) this.gauges.push(this.tacho);
+    // feste Teile zusammenfassen, Zeiger bleiben beweglich
+    mergeStatic(a, this.gauges.map((g) => g.needle), true);
+    if (lite) for (const g of this.gauges) g.glass.visible = false;
   }
 
   // Schaltblitz-Leiste
   leds(parent, n, y, dx, x0) {
     this.led = [];
+    const m = (this.ledMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(dx * 0.62, 0.0052, 0.003), unlit({ color: 0xffffff }), n)), m4 = new THREE.Matrix4(); m.frustumCulled = false; parent.add(m);
     for (let k = 0; k < n; k++) {
       const f = k / (n - 1), color = new THREE.Color(f < 0.45 ? 0x30ff50 : f < 0.8 ? 0xffb020 : 0xff2818);
-      const m = new THREE.Mesh(new THREE.BoxGeometry(dx * 0.62, 0.0052, 0.003), unlit({ color: 0 })); m.position.set(x0 + (k - (n - 1) / 2) * dx, y, 0.003); parent.add(m);
-      this.led.push({ m, color, at: 0.7 + 0.25 * f });
+      m.setMatrixAt(k, m4.makeTranslation(x0 + (k - (n - 1) / 2) * dx, y, 0.003)); m.setColorAt(k, _c.set(0));
+      this.led.push({ color, at: 0.7 + 0.25 * f });
     }
   }
 
@@ -181,10 +186,12 @@ export class Instruments {
     if (this.lamps) for (const l of this.lamps) l.m.material.color.copy(l.c).multiplyScalar(l.on(s) ? 1 : DARK);
     if (this.led) {
       const f = this.rpm / this.spec.redline, blink = f > 0.955 && performance.now() % 120 < 55;
-      for (const l of this.led) l.m.material.color.copy(l.color).multiplyScalar(f > l.at && !blink ? 1 : 0.09);
+      let on = 0;
+      if (!blink) for (const l of this.led) if (f > l.at) on++;
+      if (on !== this.ledOn) { this.ledOn = on; this.led.forEach((l, k) => this.ledMesh.setColorAt(k, _c.copy(l.color).multiplyScalar(k < on ? 1 : 0.09))); this.ledMesh.instanceColor.needsUpdate = true; }
     }
     this.t += dt;
-    if (this.t < 0.066) return;
+    if (this.t < this.rate) return;
     this.t = 0;
     for (const g of this.gauges) g.drawLcd(s);
     if (this.draw) { this.draw(this.scr.ctx, s); this.scr.tex.needsUpdate = true; }

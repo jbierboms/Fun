@@ -103,3 +103,11 @@ export function formatTime(sec) {
   const s = sec - m * 60;
   return `${m}:${s < 10 ? '0' : ''}${s.toFixed(2)}`;
 }
+
+// Gruppe mit unbeweglichem Inhalt: Matrizen einmal rechnen statt in jedem Bild durch hunderte Objekte zu laufen
+export function frozen(group) {
+  const add = group.add.bind(group);
+  group.add = (...l) => { add(...l); for (const o of l) { o.updateMatrixWorld(true); o.updateMatrixWorld = () => {}; } return group; };
+  group.updateMatrixWorld = () => {};
+  return group;
+}

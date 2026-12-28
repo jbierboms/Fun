@@ -1,7 +1,7 @@
 // Stadt: Gebaeude aus OSM-Grundrissen, Laternen, geparkte Autos, Parks und Wasser.
 // Alles wird in kleinen Haeppchen gebaut (Generatoren), damit in VR nichts stockt.
 import * as THREE from 'three';
-import { hash2 } from './util.js';
+import { frozen, hash2 } from './util.js';
 import { area2, bboxOf, inRing, ringsOf } from './land.js';
 import { colored, mergeColored } from './style.js';
 import { parkedGeo, CAR_COLORS } from './traffic.js';
@@ -9,7 +9,6 @@ import { parkedGeo, CAR_COLORS } from './traffic.js';
 const CELL = 320; // m, ein Mesh je Zelle
 const GRID = 24; // m, Kollisionsraster
 const BLOCK = 110; // m, Zelle fuer Laternen und geparkte Autos
-const VIEW = 1700, DETAIL = 230, FINE = 45; // Sichtweite Gebaeude bzw. Laternen/Autos
 const FLOOR = 3.2;
 const C = (h) => new THREE.Color(h);
 const WALLS = [0xe9dcc2, 0xf0e7d6, 0xdcc9a6, 0xd8b98e, 0xc9b9a4, 0xe4d2c0, 0xcfd0c8, 0xb88a6c, 0xd9a988, 0xbfc4c4, 0xa86f55, 0xe8d8a8].map(C);
@@ -68,10 +67,11 @@ export class City {
     this.trees = new Map(); // 'cx,cz' (64 m) -> [[x, z]]
     this.jobs = [];
     this.meshes = []; // {m, x, z, near}
-    this.group = new THREE.Group();
+    this.group = frozen(new THREE.Group());
     world.scene.add(this.group);
     const night = world.pal.stars > 0 ? 1 : world.pal.headlight > 0 ? 0.4 : 0;
     this.mat = new THREE.MeshLambertMaterial({ vertexColors: true });
+    if (world.q.lite) this.mat.defines = { LITE: 1 };
     this.mat.onBeforeCompile = (sh) => {
       sh.uniforms.uNight = { value: night };
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aWall; attribute float aSeed; varying vec4 vWall; flat varying float vSeed;')
@@ -110,7 +110,7 @@ if (vWall.z > 0.0) { // Wand: x = laengs, y = Hoehe, z = Laenge, w = Traufhoehe
   float lit = mix(step(1.0 - 0.3 * uNight - shop * 0.35 * uNight, r), 0.24 * uNight, far);
   winGlow = mix(vec3(1.0, 0.66, 0.32), vec3(0.95, 0.88, 0.72), fract(r * 17.0)) * lit * winMask * min(1.0, uNight * 1.6) * (0.2 + 0.32 * fract(r * 41.0));
 }`).replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-#ifdef USE_FOG
+#if defined(USE_FOG) && !defined(LITE)
 { vec3 V = normalize(vFogW), N = inverseTransformDirection(normal, viewMatrix), R = reflect(V, N);
   float fr = 0.06 + 0.9 * pow(1.0 - max(dot(-V, N), 0.0), 4.0); // Himmel spiegelt sich im Glas
   totalEmissiveRadiance += hazeColor(vec3(R.x, abs(R.y) * 0.4, R.z)) * fr * winMask * 0.6; }
@@ -121,7 +121,7 @@ totalEmissiveRadiance += winGlow;`);
     this.lampGeo = pole; this.lampMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
     this.bulbGeo = new THREE.BoxGeometry(0.6, 0.05, 0.2).translate(-1.6, 7.01, 0);
     this.bulbMat = new THREE.MeshBasicMaterial({ color: night ? 0xffd9a0 : 0xd8dcdc });
-    this.carGeo = [parkedGeo(true), parkedGeo()]; this.carMat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, metalness: 0.15, roughness: 0.4 });
+    this.carGeo = [parkedGeo(true), parkedGeo()]; this.carMat = world.q.lite ? this.lampMat : new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, metalness: 0.15, roughness: 0.4 });
   }
 
   // doppelte und fast kollineare Punkte weg, einheitlicher Umlaufsinn (sign)
@@ -380,12 +380,13 @@ totalEmissiveRadiance += winGlow;`);
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setAttribute('aWall', new THREE.Float32BufferAttribute(wall, 4)); g.setAttribute('aSeed', new THREE.Float32BufferAttribute(seed, 1));
     g.computeBoundingSphere();
-    this._mesh(new THREE.Mesh(g, this.mat), X, Z, VIEW, true).position.set(X, 0, Z);
+    const m = new THREE.Mesh(g, this.mat); m.position.set(X, 0, Z); this._mesh(m, X, Z, null, true);
   }
 
-  _mesh(m, x, z, view, cast) {
+  // r = Radius bei Kleinkram (Laternen, Autos), null bei Gebaeuden
+  _mesh(m, x, z, r, cast, car = false) {
     m.castShadow = cast; m.receiveShadow = true;
-    this.meshes.push({ m, x, z, view });
+    this.meshes.push({ m, x, z, r, car }); this.look = 0;
     this.group.add(m);
     return m;
   }
@@ -406,7 +407,7 @@ totalEmissiveRadiance += winGlow;`);
         if (r.walk && free(r, p.x, p.z, 0.5)) add(lamps, p, Math.atan2(-p.tx, -p.tz) + (side < 0 ? Math.PI : 0), -0.1);
         yield;
       }
-      if (this.parked && !r.bridge && r.rank <= 3 && r.rank > 0) for (const side of [-1, 1]) for (let s = 13; s < r.length - 12; s += 6) {
+      if (this.parked && r.walk && !r.bridge && r.rank <= 3 && r.rank > 0) for (const side of [-1, 1]) for (let s = 13; s < r.length - 12; s += 6) {
         if (hash2(Math.round(r.x[0] * 10) + s * 7, Math.round(r.z[0] * 10) + side * 13) > (r.rank === 1 ? 0.55 : 0.3) * this.parked) continue;
         if (Math.abs((s % 32) - 16) < 3.2 && side > 0) continue; // Platz fuer die Laterne
         const p = place(s, side * (r.hw + 1.05));
@@ -428,8 +429,7 @@ totalEmissiveRadiance += winGlow;`);
       list.forEach((m, i) => { im.setMatrixAt(i, m); if (isCar) im.setColorAt(i, c.set(CAR_COLORS[Math.floor(hash2(i, Math.round(m.elements[12])) * CAR_COLORS.length)])); });
       im.computeBoundingSphere();
       const s = im.boundingSphere;
-      this._mesh(im, s.center.x, s.center.z, DETAIL + s.radius, cast);
-      if (isCar) this.meshes[this.meshes.length - 1].lod = FINE + s.radius;
+      this._mesh(im, s.center.x, s.center.z, s.radius, cast, isCar);
     }
   }
 
@@ -447,10 +447,14 @@ totalEmissiveRadiance += winGlow;`);
       if (done) this.cur = null;
       if (performance.now() - t0 >= ms) break;
     }
-    for (const o of this.meshes) {
-      const d = Math.hypot(o.x - px, o.z - pz);
-      o.m.visible = d < o.view;
-      if (o.lod) { const fine = d < o.lod; o.m.geometry = this.carGeo[fine ? 1 : 0]; o.m.castShadow = fine; }
+    if (!((this.look = (this.look || 0) - 1) > 0)) {
+      this.look = 12;
+      const { q, near = 1 } = this.world, big = q.city * near, small = q.detail * near;
+      for (const o of this.meshes) {
+        const d = Math.hypot(o.x - px, o.z - pz);
+        o.m.visible = d < (o.r === null ? big : small + o.r);
+        if (o.car) { const fine = d < q.fine + o.r; o.m.geometry = this.carGeo[fine ? 1 : 0]; o.m.castShadow = fine; }
+      }
     }
     return this.jobs.length + (this.cur ? 1 : 0);
   }

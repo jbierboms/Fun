@@ -5,7 +5,8 @@ import { mergeStatic } from './merge.js';
 import { contactMaterial, creased } from './style.js';
 
 const std = (c, metal, rough, o = {}) => new THREE.MeshStandardMaterial({ color: c, metalness: metal, roughness: rough, ...o });
-const lacquer = (c) => new THREE.MeshPhysicalMaterial({ color: c, metalness: 0.45, roughness: 0.38, clearcoat: 1, clearcoatRoughness: 0.06 });
+let simple = false; // Grafik niedrig: Lack ohne Klarlackschicht
+const lacquer = (c) => simple ? std(c, 0.35, 0.28) : new THREE.MeshPhysicalMaterial({ color: c, metalness: 0.45, roughness: 0.38, clearcoat: 1, clearcoatRoughness: 0.06 });
 
 export const LIVERIES = {
   rot: { label: 'Rot / Weiß', main: 0xc8101e, second: 0xf2f2f4, rim: 0x1a1a1e },
@@ -236,7 +237,7 @@ function buildSport(K) {
 
   // --- Windschild (getoent, gewoelbt) ---
   const scr = add(new THREE.CylinderGeometry(0.15, 0.17, 0.26, 24, 1, true, Math.PI - 1.1, 2.2),
-    new THREE.MeshPhysicalMaterial({ color: 0x8fa8c0, metalness: 0, roughness: 0.04, transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide }),
+    new THREE[simple ? 'MeshStandardMaterial' : 'MeshPhysicalMaterial']({ color: 0x8fa8c0, metalness: 0, roughness: 0.04, transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide }),
     0, 1.2, -0.6, 0.78);
   scr.scale.set(1, 1, 0.8);
   // Spiegel an der Verkleidung
@@ -447,7 +448,8 @@ function buildCruiser(K) {
 
 const BUILD = { sport: buildSport, naked: buildNaked, classic: buildClassic, cruiser: buildCruiser };
 
-export function buildBikeModel(livery = 'rot', { ghost = false, type = 'sport' } = {}) {
+export function buildBikeModel(livery = 'rot', { ghost = false, type = 'sport', lite = false } = {}) {
+  const simpleModel = (simple = lite);
   const L = typeof livery === 'number' ? { main: livery, second: 0xf2f2f4, rim: 0x1a1a1e } : LIVERIES[livery] || LIVERIES.rot;
   if (!BUILD[type]) type = 'sport';
   const g = new THREE.Group();
@@ -505,7 +507,7 @@ export function buildBikeModel(livery = 'rot', { ghost = false, type = 'sport' }
 
   g.traverse((m) => { if (m.isMesh) m.castShadow = !m.material.transparent; });
   // In der Cockpitsicht ist der Fahrer unsichtbar, wirft aber weiter Schatten
-  const showRider = (on) => { for (const m of rider.children) { m.material.colorWrite = on; m.material.depthWrite = on; } };
+  const showRider = (on) => { rider.visible = on || !simpleModel; for (const m of rider.children) { m.material.colorWrite = on; m.material.depthWrite = on; } };
   g.userData = { bars, rider, showRider, dashAnchor, wheels: K.wheels, type, materials: K.M };
   return g;
 }

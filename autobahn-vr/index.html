@@ -29,6 +29,10 @@
   #navi { position: absolute; right: 14px; bottom: 28px; pointer-events: none !important; }
   #navi canvas { display: block; width: min(230px, 34vw); height: auto; border-radius: 14px; box-shadow: 0 6px 24px rgba(0,0,0,0.45); }
   #dest, #setup { position: absolute; top: 60px; right: 12px; width: min(380px, 94vw); padding: 14px 16px; }
+  #vrgo { position: absolute; top: 34%; left: 50%; transform: translate(-50%, -50%); width: min(420px, 90vw); padding: 22px; text-align: center; font-size: 20px; }
+  #vrgo[hidden] { display: none; }
+  #vrgo .btn { display: block; width: 100%; margin-top: 12px; padding: 14px; font-size: 18px; }
+  #vrgo-ok { background: linear-gradient(90deg, #7fd8ff, #8f9bff); color: #1a0f0a; font-weight: 700; }
   #dest input { width: 100%; margin-bottom: 8px; }
   button { cursor: pointer; }
   .btn { background: #2d2750; color: var(--tx); border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; padding: 8px 12px; font-size: 14px; }
@@ -44,7 +48,11 @@
   legend { color: var(--mut); padding: 0 6px; }
   .opts { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 18px; }
   .opts select { width: auto; }
-  #start { margin-top: 18px; width: 100%; padding: 14px; font-size: 18px; font-weight: 700; border: 0; border-radius: 12px; background: linear-gradient(90deg, #ff8f5a, #ff5f8a); color: #1a0f0a; }
+  .go { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+  #menu :focus-visible { outline: 3px solid #7fd8ff; outline-offset: 2px; }
+  #start, #startvr { flex: 1 1 200px; padding: 14px; font-size: 18px; font-weight: 700; border: 0; border-radius: 12px; background: linear-gradient(90deg, #ff8f5a, #ff5f8a); color: #1a0f0a; }
+  #startvr { background: linear-gradient(90deg, #7fd8ff, #8f9bff); }
+  .go [hidden] { display: none; }
   #start:disabled { opacity: 0.6; }
   #status { min-height: 1.4em; margin-top: 10px; color: var(--mut); text-align: center; }
   #status.err { color: #ff7a7a; }
@@ -68,11 +76,12 @@
   .attr { position: absolute; right: 8px; bottom: 6px; font-size: 11px; color: rgba(255,255,255,0.7); text-shadow: 0 1px 3px #000; pointer-events: none !important; }
   @media (max-width: 600px) { #tracks, .opts { grid-template-columns: 1fr; } }
 </style>
-<script type="importmap">
-{ "imports": {
-  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
-  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
-} }
+<script>
+// VERSION bei jeder Veroeffentlichung erhoehen: sonst mischt der Browser-Cache bis zu 10 Minuten alte und neue Module.
+const VERSION = '2026-12-28a';
+const imports = {"three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"};
+for (const f of 'audio background bike bikemodels circuits city dash dynamics elevation engine-dsp gearbox grade hud input land main merge mock nav osm quality race roads scenery signs sky specs speedfx style terrain tracks traffic util vrmenu worker'.split(' ')) imports[`./src/${f}.js`] = `./src/${f}.js?v=${VERSION}`;
+document.head.append(Object.assign(document.createElement('script'), { type: 'importmap', textContent: JSON.stringify({ imports }) }));
 </script>
 </head>
 <body>
@@ -112,7 +121,8 @@
       <legend>Optionen</legend>
       <div class="opts">
         <label class="row">Tageszeit <select id="palette"></select></label>
-        <label class="row">Grafik <select id="gfx"><option value="niedrig">niedrig (ohne Schatten)</option><option value="mittel">mittel</option><option value="hoch">hoch</option></select></label>
+        <label class="row">Grafik <select id="gfx"><option value="niedrig">niedrig (für flüssiges VR)</option><option value="mittel">mittel</option><option value="hoch">hoch</option></select></label>
+        <label class="row">VR-Auflösung <select id="xrres"><option value="1">voll</option><option value="0.85">85 %</option><option value="0.7">70 % (schneller)</option></select></label>
         <label class="row">Vignette <select id="vignette"><option value="0">aus</option><option value="0.35">schwach</option><option value="0.6">mittel</option><option value="1">stark</option></select></label>
         <label class="row"><input type="checkbox" id="traffic"> Verkehr</label>
         <label class="row">Parkende Autos <select id="parked"><option value="keine">keine</option><option value="wenig">wenige</option><option value="viele">viele</option></select></label>
@@ -121,9 +131,11 @@
         <label class="row">VR-Lenkung <input type="range" id="sens" min="0.4" max="1.6" step="0.05" style="flex:1"> <span id="sensv"></span></label>
       </div>
     </fieldset>
-    <button id="start">Losfahren</button>
+    <div class="go"><button id="start">Ohne VR fahren</button><button id="startvr" hidden>In VR fahren</button></div>
+    <div id="padinfo" class="sub" hidden>🎮 Controller erkannt: Stick = auswählen, A = drücken, Start = losfahren</div>
+    <div id="novr" class="sub" hidden>Dieser Browser meldet kein VR-Headset. Fahren am Bildschirm geht mit Controller oder Tastatur.</div>
     <div id="status"></div>
-    <div class="foot">Kartendaten © <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap-Mitwirkende</a> (ODbL) · Höhen: Terrain Tiles (Mapzen / AWS Open Data) · Desktop: W A S D · VR: Steam Frame / SteamVR (WebXR)</div>
+    <div class="foot">Kartendaten © <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap-Mitwirkende</a> (ODbL) · Höhen: Terrain Tiles (Mapzen / AWS Open Data) · Controller, Tastatur (W A S D) oder VR (WebXR)</div>
   </div>
 </div>
 
@@ -138,7 +150,13 @@
     <label class="row">Grafik <select id="set-gfx"></select></label>
     <button class="btn" type="submit">Übernehmen</button>
     <button class="btn" type="button" id="set-close">Schließen</button>
+    <div id="vrlog" class="sub" style="font-size:13px;margin:8px 0 0" hidden></div>
   </form>
+  <div id="vrgo" class="card" hidden>
+    <b>Fahrt ist bereit</b>
+    <button class="btn" type="button" id="vrgo-ok">In VR starten</button>
+    <button class="btn" type="button" id="vrgo-no">Ohne VR weiter</button>
+  </div>
   <form id="dest" class="card" hidden>
     <input type="text" id="dest-q" placeholder="Ziel: Straße Hausnummer, Ort" autocomplete="off">
     <button class="btn" type="submit">Suchen</button>
@@ -165,8 +183,8 @@
         <tr><td>Maus ziehen</td><td>Umschauen (Doppelklick = zurück)</td></tr>
         <tr><td>R</td><td>Zurück auf die Straße / Checkpoint / Neustart nach Ziel</td></tr>
         <tr><td>N</td><td>Navi: Ziel eingeben</td></tr>
-        <tr><td>P · M · Esc</td><td>Pause · Ton aus · Menü</td></tr>
-        <tr><td>Gamepad</td><td>RT Gas · LT Bremse · linker Stick lenken · Y Kamera · X zurück · RB/LB schalten</td></tr>
+        <tr><td>Esc · P · M</td><td>Menü (Pfeile + Enter) · Pause · Ton aus</td></tr>
+        <tr><td>Controller</td><td>Linker Stick lenken · RT (oder A) Gas · LT (oder B) Bremse, im Stand rückwärts · rechter Stick umschauen · RB/LB schalten · Y Kamera · X zurück auf die Straße · <b>Start = Menü</b> (Stick + A, B = zurück)</td></tr>
         <tr><td>VR – Lenker</td><td>Beide Griff-Tasten halten = Lenker greifen (Haltung beim Greifen = geradeaus). <b>Langsam (unter ca. 25 km/h) wie Fahrrad:</b> Lenker nach rechts drehen → Rechtskurve. <b>Schneller mit Gegenlenken:</b> rechten Griff nach vorne drücken → Bike kippt nach rechts → Rechtskurve, Druck halten hält die Schräglage, Lenker gerade richtet auf. Rechte Hand tiefer nehmen hilft mit. Rechte Hand nach hinten drehen = Gas (oder rechter Trigger), linker Trigger = Bremse.</td></tr>
         <tr><td>VR – Stick</td><td>Linker Stick lenken · rechter Trigger Gas · linker Trigger Bremse</td></tr>
         <tr><td>VR – Tasten</td><td><b>Y oder Stick drücken = Menü</b> (Motorrad, Grafik, Ort, Adresse, Navi-Ziel, Kamera, Schaltung …) · B = zurück / Neustart · A/X = Ansicht zentrieren, bei Handschaltung A = hoch, X = runter (am Lenker auch Stick hoch/runter)</td></tr>
@@ -176,6 +194,6 @@
   <div class="attr">© OpenStreetMap-Mitwirkende</div>
 </div>
 
-<script type="module" src="src/main.js"></script>
+<script type="module">import './src/main.js';</script>
 </body>
 </html>

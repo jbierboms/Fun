@@ -24,13 +24,14 @@ import { Signs } from './signs.js';
 import { VrMenu, LoadScene } from './vrmenu.js';
 import { PLACES, CITIES, TRACKS } from './tracks.js';
 import { Spring, formatTime } from './util.js';
+import { Perf, quality } from './quality.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 
 // ---------- Einstellungen ----------
 const SETTINGS_KEY = 'avr-settings';
-const defaults = { mode: 'free', place: 'fra', track: 'avus', palette: 'abend', traffic: true, vignette: 0.6, cam: 'horizont', camSoft: 'mittel', gearbox: 'auto', city: 'berlin', customCity: null, parked: 'wenig', gfx: 'mittel', sens: 1, livery: 'rot', bike: 'sport', custom: null };
+const defaults = { xrRes: 1, mode: 'free', place: 'fra', track: 'avus', palette: 'abend', traffic: true, vignette: 0.6, cam: 'horizont', camSoft: 'mittel', gearbox: 'auto', city: 'berlin', customCity: null, parked: 'wenig', gfx: 'mittel', sens: 1, livery: 'rot', bike: 'sport', custom: null };
 let settings = { ...defaults };
 try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}')); } catch { /* egal */ }
 if (settings.tilt) settings.cam = 'leicht'; // alte Einstellung
@@ -113,6 +114,7 @@ function setupMenu() {
   $('gearbox').value = settings.gearbox;
   $('parked').value = settings.parked;
   $('gfx').value = settings.gfx;
+  $('xrres').value = settings.xrRes;
   $('vignette').value = String(settings.vignette);
   $('sens').value = String(settings.sens);
   const sensOut = () => { $('sensv').textContent = Math.round(parseFloat($('sens').value) * 100) + ' %'; };
@@ -132,7 +134,7 @@ function setupMenu() {
     }, () => alert('Standort nicht verfügbar.'));
   };
 
-  $('start').onclick = () => {
+  const go = () => {
     keepPlace();
     settings.palette = pal.value;
     settings.livery = $('livery').value;
@@ -142,12 +144,58 @@ function setupMenu() {
     settings.gearbox = $('gearbox').value;
     settings.parked = $('parked').value;
     settings.gfx = $('gfx').value;
+    settings.xrRes = +$('xrres').value;
     settings.vignette = parseFloat($('vignette').value);
     settings.sens = parseFloat($('sens').value);
     save();
-    launch();
   };
+  $('start').onclick = () => { go(); launch(); };
+  $('startvr').onclick = async () => {
+    go();
+    await launch(); // erst fertig laden, dann VR: im Headset gibt es sonst waehrenddessen kaum neue Bilder
+    if (!G) return;
+    G.paused = true; $('vrgo').hidden = false; $('vrgo-ok').focus();
+  };
+  const ready = () => { $('vrgo').hidden = true; if (G) G.paused = false; };
+  $('vrgo-no').onclick = ready;
+  $('vrgo-ok').onclick = async () => { try { await enterVr(); ready(); } catch (e) { ready(); G?.hud.message('VR ließ sich nicht starten', e.message, 6, '#ff9060'); } };
+  vrSupport().then((ok) => { $('startvr').hidden = !ok; $('novr').hidden = ok; });
+  padMenu();
   if (params.get('autostart')) $('start').click();
+}
+
+const vrSupport = () => (navigator.xr?.isSessionSupported('immersive-vr') || Promise.resolve(false)).catch(() => false);
+
+async function enterVr() {
+  const { renderer } = R;
+  R.xrScale = clamp(+settings.xrRes || 1, 0.5, 1);
+  renderer.xr.setFramebufferScaleFactor(R.xrScale);
+  const session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor', 'bounded-floor'] });
+  await renderer.xr.setSession(session);
+}
+// Startseite mit dem Controller bedienen: Stick/Kreuz waehlt, A drueckt, links/rechts aendert, Start faehrt los
+function padMenu() {
+  const pad = Input.prototype.pad, prev = {}, held = { k: '', at: 0 };
+  const poll = () => {
+    if ($('menu').hidden) return;
+    requestAnimationFrame(poll);
+    const p = $('start').disabled ? null : pad(), once = (k, on) => { const e = on && !prev[k]; prev[k] = on; return e; };
+    if (!p) return;
+    $('padinfo').hidden = false;
+    const x = p.dx || p.x, y = p.dy || p.y, now = performance.now(), k = Math.abs(y) > 0.6 ? 'y' + Math.sign(y) : Math.abs(x) > 0.6 ? 'x' + Math.sign(x) : '';
+    const list = [...document.querySelectorAll('#menu button, #menu select, #menu input')].filter((e) => !e.disabled && e.offsetParent), cur = document.activeElement, i = list.indexOf(cur);
+    if (k && (k !== held.k || now > held.at)) {
+      held.at = now + (k === held.k ? 150 : 400); const d = +k.slice(1);
+      if (k[0] === 'x' && cur?.tagName === 'SELECT') { cur.selectedIndex = clamp(cur.selectedIndex + d, 0, cur.options.length - 1); cur.dispatchEvent(new Event('change')); }
+      else if (k[0] === 'x' && cur?.type === 'range') { cur.value = parseFloat(cur.value) + d * 0.1; cur.dispatchEvent(new Event('input')); }
+      else { const n = i < 0 ? $('start') : list[(i + d + list.length) % list.length]; n.focus({ focusVisible: true }); n.scrollIntoView({ block: 'nearest' }); }
+    }
+    held.k = k;
+    if (once('a', p.a) && i >= 0) cur.click();
+    if (once('s', p.start)) $('start').click();
+  };
+  prev.a = prev.s = true; // beim Laden gehaltene Tasten nicht werten
+  poll();
 }
 
 function status(t, err = false) {
@@ -171,36 +219,66 @@ function setupRenderer() {
   renderer.xr.setFoveation(0.5);
   $('app').appendChild(renderer.domElement);
   const input = new Input(renderer), menu = new VrMenu(input), load = new LoadScene();
-  R = { renderer, input, menu, load };
+  R = { renderer, input, menu, load, perf: new Perf(), xrScale: 1 };
   addEventListener('resize', () => {
     if (renderer.xr.isPresenting) return;
     if (G) { G.camera.aspect = innerWidth / innerHeight; G.camera.updateProjectionMatrix(); }
     renderer.setSize(innerWidth, innerHeight);
   });
   const vrBtn = $('vr');
-  navigator.xr?.isSessionSupported('immersive-vr').then((ok) => {
+  vrSupport().then((ok) => {
     if (!ok) return;
     vrBtn.hidden = false;
     vrBtn.onclick = async () => {
       if (renderer.xr.isPresenting) { renderer.xr.getSession().end(); return; }
-      const session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor', 'bounded-floor'] });
-      await renderer.xr.setSession(session);
+      if (menu.isOpen) R.resume();
+      try { await enterVr(); } catch (e) { G?.hud.message('VR ließ sich nicht starten', e.message, 4, '#ff9060'); }
     };
-  }).catch(() => {});
+  });
   renderer.xr.addEventListener('sessionstart', () => {
-    vrBtn.textContent = 'VR beenden';
+    vrReport(renderer.xr.getSession());
+    vrBtn.textContent = 'VR beenden'; menu.flat = false; R.perf.reset(); R.perf.res = 1;
     if (!G) return;
     G.recenter = 3; G.audio.start();
     G.hud.message('Los geht’s', 'Menü: Y oder Stick drücken', 4);
   });
   renderer.xr.addEventListener('sessionend', () => {
-    vrBtn.textContent = 'In VR fahren';
+    $('vrlog').hidden = false;
+    $('vrlog').textContent = `Letzte VR-Sitzung: ${V.n} Bilder in ${((performance.now() - V.at) / 1000).toFixed(0)} s, davon ohne Kopfpose ${V.blind} · ${V.info} · Grafikfehler ${V.gln}${V.gl ? ' (' + V.gl + ')' : ''}${V.err ? ' · ' + V.err : ''}`;
+    vrBtn.textContent = 'In VR fahren'; R.perf.reset(); R.perf.res = 1;
     if (menu.isOpen) menu.close();
     if (!G) { location.reload(); return; } // Laden im Headset abgebrochen
     G.paused = false; G.offset.position.set(0, 0, 0); G.offset.rotation.set(0, 0, 0);
     G.camera.aspect = innerWidth / innerHeight; renderer.setSize(innerWidth, innerHeight);
   });
   setupVrMenu();
+  // Genau eine Bildschleife fuer alles, gestartet vor jeder VR-Sitzung: setAnimationLoop() waehrend einer Sitzung
+  // liesse zusaetzlich die Schleife des Fensters laufen, die ausserhalb des VR-Takts in den Headset-Puffer zeichnet.
+  let bad = 0;
+  R.loop = null;
+  renderer.setAnimationLoop(() => {
+    if (!R.loop) return;
+    if (renderer.xr.isPresenting) { if (!renderer.xr.getFrame()) return; vrLog(); }
+    try { R.loop(); bad = 0; } catch (e) { V.err = e.message; // im Headset lesbar statt schwarz
+      if (!bad) console.error(e);
+      if (++bad === 20) { status('Fehler: ' + e.message, true); input.attach(load.offset); load.placed = false; R.loop = loadLoop; if (!renderer.xr.isPresenting) { $('menu').hidden = false; $('start').disabled = false; } }
+    }
+  });
+}
+// Kurzprotokoll der VR-Sitzung (Fenster "Motorrad & Grafik"), falls im Headset etwas nicht stimmt
+const V = {};
+function vrLog() {
+  const x = R.renderer.xr, gl = R.renderer.getContext();
+  V.n++; if (!x.getFrame().getViewerPose(x.getReferenceSpace())) V.blind++;
+  if (V.n < 5 || V.n % 200 === 0) { const e = gl.getError(); if (e) { V.gl = e; V.gln++; } }
+}
+function vrReport(session) {
+  const l = R.renderer.xr.getBaseLayer?.(), w = l?.framebufferWidth || l?.textureWidth, h = l?.framebufferHeight || l?.textureHeight;
+  Object.assign(V, { n: 0, blind: 0, gln: 0, gl: 0, err: '', at: performance.now(), info: `${w}×${h}, ${l?.textureWidth ? 'Ebene' : 'Puffer'}, ${session?.environmentBlendMode || '?'}` });
+}
+function loadLoop() { // Ladeanzeige im Headset
+  if (!R.renderer.xr.isPresenting) return;
+  R.input.update(0.016); R.menu.update(); R.load.render(R.renderer);
 }
 
 const CAMS = [['horizont', 'Horizont bleibt gerade'], ['leicht', 'neigt sich leicht mit'], ['starr', 'starr mit dem Motorrad']];
@@ -250,7 +328,7 @@ function setupVrMenu() {
     { label: 'VR-Lenkung', value: () => Math.round(settings.sens * 100) + ' %', step: (d) => { settings.sens = clamp(Math.round((settings.sens + d * 0.1) * 100) / 100, 0.4, 1.6); input.sensitivity = settings.sens; save(); } },
     { label: 'Vignette', ...live('vignette', [[0, 'aus'], [0.35, 'schwach'], [0.6, 'mittel'], [1, 'stark']]) },
     { label: 'Ton', ...cyc(() => !G.muted, (v) => { G.muted = !v; G.audio.setMuted(!v); }, () => [[true, 'an'], [false, 'aus']]) },
-    { label: 'VR beenden', run: () => R.renderer.xr.getSession()?.end() },
+    R.renderer.xr.isPresenting ? { label: 'VR beenden', run: () => R.renderer.xr.getSession()?.end() } : { label: 'Zur Startseite', run: () => location.reload() },
   ];
   const draft = (key, list) => cyc(() => S[key], (v) => { S[key] = v; }, list);
   const names = (l) => l.map((p) => [p.id, p.name]);
@@ -262,6 +340,8 @@ function setupVrMenu() {
   ];
   // waehrend der Fahrt umbauen, es geht an derselben Stelle weiter
   menu.pages.garage = () => [...looks(),
+    { label: 'VR-Auflösung', sub: 'gilt ab dem nächsten VR-Start', ...live('xrRes', [[1, 'voll'], [0.85, '85 %'], [0.7, '70 %']]) },
+    { label: 'Leistung', sub: R.perf.text, run: () => {} },
     { label: 'Übernehmen', sub: G?.race ? 'Rennen beginnt von vorn' : 'Weiter an derselben Stelle', go: true, run: () => { menu.close(); rebuild(S); } },
     { label: 'Zurück', run: () => menu.go('main') },
   ];
@@ -302,6 +382,7 @@ function applyGearbox() {
 function launch(at = null) {
   return start(at).catch((e) => {
     console.error(e); status('Fehler: ' + e.message, true); $('start').disabled = false;
+    if (!R?.renderer.xr.isPresenting) { $('menu').hidden = false; $('ingame').hidden = true; padMenu(); }
     if (R?.renderer.xr.isPresenting) { R.menu.note = 'Fehler: ' + e.message; R.menu.open(R.load.offset, R.load.camera, 'trip'); }
   });
 }
@@ -332,13 +413,11 @@ function teardown() {
 
 async function start(at = null) {
   $('start').disabled = true;
+  if (!R?.renderer.xr.isPresenting) $('menu').hidden = false; // Ladeanzeige
   if (!R) setupRenderer();
   if (G) teardown();
   const { renderer, input } = R;
-  renderer.setAnimationLoop(() => { // Ladeanzeige im Headset
-    if (!renderer.xr.isPresenting) return;
-    input.update(0.016); R.menu.update(); R.load.render(renderer);
-  });
+  R.loop = loadLoop;
   input.attach(R.load.offset);
   const live = { dead: false }, abort = new AbortController(), on = { signal: abort.signal };
   const cityMode = settings.mode === 'city', TILE = cityMode ? CITY_TILE : TILE_HWY;
@@ -355,8 +434,10 @@ async function start(at = null) {
   }
 
   if (at?.lat && !mock) origin = { lat: at.lat, lon: at.lon };
-  if (!renderer.xr.isPresenting) renderer.setPixelRatio(settings.gfx === 'niedrig' ? 1 : Math.min(devicePixelRatio, 2));
-  renderer.xr.setFoveation({ niedrig: 1, mittel: 0.5, hoch: 0.2 }[settings.gfx] ?? 0.5);
+  const q = quality(settings.gfx), perf = R.perf, ratio = () => renderer.setPixelRatio(Math.min(devicePixelRatio, q.ratio) * perf.res);
+  perf.res = perf.dist = 1; perf.reset(); perf.wait = 12;
+  if (!renderer.xr.isPresenting) ratio();
+  renderer.xr.setFoveation(q.foveation);
 
   // Renderer / Szene
   const scene = new THREE.Scene();
@@ -366,20 +447,20 @@ async function start(at = null) {
   rig.add(offset); offset.add(camera); scene.add(rig);
 
   const sky = new Sky(scene);
-  const roadMat = makeRoadMaterial();
+  const roadMat = makeRoadMaterial(q.lite);
   const mats = {
     road: roadMat,
     tunnel: new THREE.MeshLambertMaterial({ color: 0x8a8c90, emissive: 0x4a3420, side: THREE.DoubleSide }),
     tunnelLight: new THREE.MeshBasicMaterial({ color: 0xffe2a0 }),
-    rail: new THREE.MeshStandardMaterial({ color: 0xb9bfc4, metalness: 0.55, roughness: 0.5, side: THREE.DoubleSide }),
+    rail: q.lite ? new THREE.MeshLambertMaterial({ color: 0xa4abb1, side: THREE.DoubleSide }) : new THREE.MeshStandardMaterial({ color: 0xb9bfc4, metalness: 0.55, roughness: 0.5, side: THREE.DoubleSide }),
     post: new THREE.MeshLambertMaterial({ color: 0x6d7075, side: THREE.DoubleSide }),
     concrete: new THREE.MeshLambertMaterial({ color: 0x9a9890, flatShading: true }),
     postWhite: new THREE.MeshLambertMaterial({ vertexColors: true }),
     reflector: new THREE.MeshBasicMaterial({ color: 0xffffff }),
   };
-  const pal = sky.apply(settings.palette, { roadMat });
+  const pal = sky.apply(settings.palette, q, { roadMat });
   renderer.toneMappingExposure = pal.exposure ?? 1;
-  const shadowSize = { niedrig: 0, mittel: 2048, hoch: 4096 }[settings.gfx] ?? 2048;
+  const shadowSize = q.shadow;
   renderer.shadowMap.enabled = shadowSize > 0;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   sky.enableShadows(shadowSize);
@@ -403,15 +484,16 @@ async function start(at = null) {
   await elev.ensure(origin.lat - 0.01, origin.lon - 0.01, origin.lat + 0.01, origin.lon + 0.01);
   const base = elev.at(origin.lat, origin.lon);
   const world = {
-    proj, elev, base, scene, mats, pal, gfx: settings.gfx, mock: !!mock, parked: settings.parked,
+    proj, elev, base, scene, mats, pal, q, near: 1, mock: !!mock, parked: settings.parked,
     rawHeight: (x, z) => { const g = proj.toLatLon(x, z); return elev.at(g.lat, g.lon) - base; },
   };
   world.land = new Land(world);
   if (cityMode) world.city = new City(world);
+  world.streets = cityMode || !mock.elements; // gemeinsame Oberflaeche an Kreuzungen; Rennstrecken brauchen sie nicht
   world.signs = new Signs(world);
   world.network = new RoadNetwork(world);
   world.terrain = new Terrain(world);
-  const scenery = new Scenery(scene, base);
+  const scenery = new Scenery(scene, base, q.lite);
   scenery.apply(pal);
 
   // Kachel-Lader fuer OSM
@@ -506,7 +588,7 @@ async function start(at = null) {
   };
 
   // Motorrad
-  const model = buildBikeModel(settings.livery, { type: settings.bike });
+  const model = buildBikeModel(settings.livery, { type: settings.bike, lite: q.lite });
   const spec = SPECS[model.userData.type];
   const EYE = new THREE.Vector3(...spec.eye);
   scene.add(model);
@@ -519,7 +601,7 @@ async function start(at = null) {
 
   input.sensitivity = settings.sens;
   const audio = new EngineAudio(spec);
-  const hud = new Hud(model, rig, camera, spec, { night: settings.palette === 'nacht' });
+  const hud = new Hud(model, rig, camera, spec, { night: settings.palette === 'nacht', size: q.dash, lite: q.lite });
   const navi = new Navi(world, model, { night: settings.palette === 'nacht' });
   navi.onMessage = (...a) => hud.message(...a);
   $('navi').replaceChildren(navi.c);
@@ -564,10 +646,11 @@ async function start(at = null) {
 
   // Gelaende vorbauen
   status('Baue Landschaft …');
+  let last = 0;
   for (let k = 0; k < 400; k++) {
-    const left = world.terrain.update(bike.pos.x, bike.pos.z, 12);
+    const left = world.terrain.update(bike.pos.x, bike.pos.z, 40);
     if (left <= 0) break;
-    await new Promise((r) => setTimeout(r, k < 2 ? 0 : 30));
+    await new Promise((r) => setTimeout(r, performance.now() - last < 15 ? 30 : 0)); last = performance.now();
     status(`Baue Landschaft … (${left})`);
   }
   if (world.city) {
@@ -576,6 +659,10 @@ async function start(at = null) {
     for (let n; (n = near()) > 0 || world.city.cur;) { world.city.update(bike.pos.x, bike.pos.z, 30); status(`Baue Häuser … (${n})`); await new Promise((r) => setTimeout(r, 0)); }
   }
   if (!track) bike.placeAt(bike.pos.x, bike.surf ? bike.pos.y : world.terrain.ground(bike.pos.x, bike.pos.z).h, bike.pos.z, bike.yaw);
+
+  // Shader vorab uebersetzen, sonst hakt es beim ersten Auto, Schild oder Haus
+  status('Bereite Grafik vor …');
+  await Promise.race([renderer.compileAsync(scene, camera).catch(() => {}), new Promise((r) => setTimeout(r, 8000))]);
 
   // ---------- Spielzustand ----------
   G = Object.assign(live, { renderer, scene, camera, rig, offset, world, bike, input, audio, hud, navi, traffic, race, sky, abort, menu: R.menu, recenter: renderer.xr.isPresenting ? 3 : 0, paused: false, muted: false });
@@ -588,7 +675,7 @@ async function start(at = null) {
   audio.start();
   if (at?.muted) { G.muted = true; audio.setMuted(true); }
   if (at?.dest) setDest(at.dest);
-  else hud.message(race ? race.track.name : 'Freie Fahrt', race ? 'Mach dich bereit' : 'W/↑ Gas · A/D lenken · S Bremse', 3);
+  else hud.message(race ? race.track.name : 'Freie Fahrt', race ? 'Mach dich bereit' : input.pad() ? 'RT Gas · LT Bremse · Stick lenken · Start = Menü' : 'W/↑ Gas · A/D lenken · S Bremse', 4);
 
   $('btn-menu').onclick = () => location.reload();
   $('btn-help').onclick = () => { $('help').hidden = !$('help').hidden; };
@@ -622,26 +709,28 @@ async function start(at = null) {
   }, on);
   renderer.domElement.addEventListener('dblclick', () => { look.yaw = 0; look.pitch = -0.06; }, on);
 
-  let camMode = 'cockpit';
+  let camMode = 'cockpit', frame = 0;
+  world.network.cull(bike.pos.x, bike.pos.z);
   const seatRoll = new Spring(), viewRoll = new Spring(), seatPitch = new Spring(bike.pitch), viewPitch = new Spring(bike.pitch), seatE = new THREE.Euler(), seatP = new THREE.Vector3();
-  let tileCheck = 0;
+  let tileCheck = 0, padX = 0, padY = 0;
   let lastSpeed = 0;
   let accel = 0, trip = 0, rumble = 0;
   const clock = new THREE.Clock();
   const tmpV = new THREE.Vector3(), tmpQ = new THREE.Quaternion(), tmpE = new THREE.Euler();
 
-  renderer.setAnimationLoop(() => {
-    const dt = Math.min(clock.getDelta(), 0.05);
+  R.loop = () => {
+    const real = clock.getDelta(), dt = Math.min(real, 0.05), t0 = performance.now();
     const xr = renderer.xr.isPresenting;
     const inp = input.update(dt);
     const ev = inp.ev;
 
-    if (ev.menu) location.reload();
-    if (ev.vrMenu && xr) {
+    if (ev.menu && !xr) ev.vrMenu = true;
+    if (ev.vrMenu && (xr || !$('help').hidden)) $('help').hidden = true;
+    if (ev.vrMenu) {
       if (R.menu.isOpen) R.resume();
-      else { G.paused = true; audio.setMuted(true); R.menu.open(offset, camera, 'main'); }
+      else { R.menu.flat = !xr; if (!xr) camMode = 'cockpit'; G.paused = true; audio.setMuted(true); R.menu.open(offset, camera, 'main'); }
     }
-    if (R.menu.isOpen) { R.menu.update(); if (G !== live) return; ev.respawn = ev.recenter = false; ev.shift = 0; }
+    if (R.menu.isOpen) { R.menu.update(); if (G !== live) return; ev.respawn = ev.recenter = ev.camera = ev.navi = ev.pause = false; ev.shift = 0; }
     if (ev.pause) { G.paused = !G.paused; hud.message(G.paused ? 'Pause' : 'Weiter', '', G.paused ? 9999 : 0.8); }
     if (ev.mute) { G.muted = !G.muted; audio.setMuted(G.muted); }
     const paused = G.paused;
@@ -711,6 +800,7 @@ async function start(at = null) {
       }
     } else {
       offset.position.set(0, 0, 0); offset.rotation.set(0, 0, 0);
+      padX = damp(padX, -input.lookX * 1.9, 9, dt); padY = damp(padY, -input.lookY * 0.6, 9, dt); // rechter Stick: umschauen
       if (G.debugCam) {
         // Showroom-Kamera (nur fuer Screenshots/Debug)
         camera.position.copy(G.debugCam);
@@ -719,11 +809,11 @@ async function start(at = null) {
         model.userData.showRider(!!G.debugRider);
       } else if (camMode === 'cockpit') {
         camera.position.copy(EYE);
-        camera.rotation.set(look.pitch, look.yaw, 0, 'YXZ');
+        camera.rotation.set(R.menu.isOpen ? 0 : look.pitch + padY, R.menu.isOpen ? 0 : look.yaw + padX, 0, 'YXZ');
         camera.fov = 70 + clamp(bike.speed / 65, 0, 1) * 18;
       } else {
         camera.position.set(0, 2.4, 6.2);
-        camera.rotation.set(-0.16 + look.pitch * 0.5, look.yaw, 0, 'YXZ');
+        camera.rotation.set(-0.16 + (look.pitch + padY) * 0.5, look.yaw + padX, 0, 'YXZ');
         camera.fov = 66 + clamp(bike.speed / 65, 0, 1) * 16;
       }
       if (bike.shake > 0) { camera.position.x += (Math.random() - 0.5) * bike.shake * 0.2; camera.position.y += (Math.random() - 0.5) * bike.shake * 0.2; }
@@ -731,9 +821,11 @@ async function start(at = null) {
     }
     sky.follow(bike.pos, bike.forward);
 
-    live.drive(xr ? 2.5 : 5);
+    // gemeinsames Zeitbudget fuers Nachladen; wer viel braucht, laesst den anderen ein Minimum
+    const w0 = performance.now(), budget = q.work * (xr ? 1 : 2), left = () => Math.max(0.3, budget - (performance.now() - w0));
+    live.drive(budget * 0.6);
     world.signs.update(dt, bike.pos.x, bike.pos.z, renderer);
-    world.city?.update(bike.pos.x, bike.pos.z, xr ? 2 : 4);
+    world.city?.update(bike.pos.x, bike.pos.z, left());
 
     // Nachladen
     tileCheck -= dt;
@@ -743,24 +835,28 @@ async function start(at = null) {
       want(ll.lat, ll.lon, 1);
       wantLand(bike.pos.x, bike.pos.z);
     }
-    world.terrain.update(bike.pos.x, bike.pos.z, xr ? 1 : 2);
+    world.terrain.update(bike.pos.x, bike.pos.z, left());
+    if (++frame % 20 === 0) world.network.cull(bike.pos.x, bike.pos.z);
 
     audio.update(dt, Math.abs(bike.speed), paused ? 0 : inp.throttle, bike.air, !!bike.surf?.road.tunnel, bike.box.manual ? bike.box : null);
     const road = bike.surf?.road;
     navi.update(paused ? 0 : dt, bike, road?.displayRef);
     hud.update(dt, {
       kmh: bike.kmh, gear: bike.reverse ? 'R' : bike.speed < 0.5 && inp.throttle < 0.05 && !bike.box.manual ? 'N' : String(audio.gear), rpm: audio.rpm,
-      road: road ? (road.displayRef + (road.kind === 'link' && road.tags.destination ? ' → ' + road.tags.destination.split(';')[0] : '')).trim() : '',
+      road: road ? (road.displayRef + ((road.kind === 'link' || road.mouth) && road.tags.destination ? ' → ' + road.tags.destination.split(';')[0] : '')).trim() : '',
       headlight: pal.headlight > 0, trip, offroad: bike.offroad, lean: bike.lean, yawRate: bike.yawRate, accel, xr, vignette: settings.vignette,
       ...(race ? race.status() : { raceTime: null }),
     });
     renderer.render(scene, camera);
-  });
+    if (R.menu.isOpen || paused || document.hidden) { perf.skip = 45; return; }
+    perf.base = xr ? R.xrScale : 1; perf.canRes = !xr;
+    if (perf.frame(real * 1000, performance.now() - t0, xr ? renderer.xr.getSession().frameRate || 72 : 0)) { world.near = perf.dist; if (!xr) ratio(); }
+  };
 }
 
 function spawnNear(world, x, z, bike, street = '') {
   // Adresse: die genannte Strasse bevorzugen, auch wenn eine andere etwas naeher liegt
-  const nr = (street && world.network.nearest(x, z, 150, (r) => r.name === street && !r.tunnel)) || world.network.nearest(x, z, 6000, (r) => r.kind === 'motorway' || r.kind === 'raceway' || (r.kind === 'street' && r.length > 40 && !r.tunnel)) || world.network.nearest(x, z, 6000);
+  const nr = (street && world.network.nearest(x, z, 150, (r) => r.name === street && !r.tunnel)) || world.network.nearest(x, z, 6000, (r) => r.kind === 'motorway' || r.kind === 'raceway' || (world.city && r.kind === 'street' && r.length > 40 && !r.tunnel)) || world.network.nearest(x, z, 6000);
   if (!nr) return false;
   const r = nr.road;
   const i = Math.min(nr.i, r.n - 2);
