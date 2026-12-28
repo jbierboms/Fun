@@ -7,12 +7,9 @@ import * as THREE from 'three';
 const v3 = (hex) => { const c = new THREE.Color(hex); return `vec3(${c.r.toFixed(5)}, ${c.g.toFixed(5)}, ${c.b.toFixed(5)})`; };
 
 // Muss vor dem ersten Rendern laufen (Farben werden als Konstanten in die Shader geschrieben).
-// q: Grafikstufe; bei lite wird der Dunst je Eckpunkt statt je Bildpunkt gerechnet
-export function installStyle(p, q) {
-  const [fk, f0, f1] = q.fog, F = `f = 1.0 - exp(-pow(fd / ${(p.haze * fk).toFixed(1)}, 1.35) * mix(1.35, 0.85, smoothstep(-60.0, 120.0, FW.y)));
-   f = max(f, smoothstep(${f0.toFixed(1)}, ${f1.toFixed(1)}, fd));`;
+export function installStyle(p) {
   // Beim Streckenwechsel ohne Neuladen duerfen keine Shader mit alten Farben wiederverwendet werden
-  THREE.Material.prototype.customProgramCacheKey = function () { return this.onBeforeCompile.toString() + p.label + q.fog + q.lite; };
+  THREE.Material.prototype.customProgramCacheKey = function () { return this.onBeforeCompile.toString() + p.label; };
   const C = THREE.ShaderChunk, s = new THREE.Vector3(...p.sun).normalize();
   C.haze = `
 #ifndef HAZE_GLSL
@@ -24,26 +21,18 @@ vec3 hazeColor(vec3 d) {
   return mix(${v3(p.horizon)}, ${v3(p.hazeSun)}, (a * a * 0.45 + pow(a, 10.0) * 0.55) * low);
 }
 #endif`;
-  if (q.lite) {
-    C.fog_pars_vertex = '#ifdef USE_FOG\n varying vec4 vFogC;\n #include <haze>\n#endif';
-    C.fog_vertex = `#ifdef USE_FOG
- { vec3 FW = (vec4(mvPosition.xyz, 0.0) * viewMatrix).xyz; float fd = length(FW), ${F}
-   vec3 hc = hazeColor(FW); vFogC = vec4(mix(hc * 12.92, 1.055 * pow(hc, vec3(0.41666)) - 0.055, step(0.0031308, hc)), f); }
-#endif`;
-    C.fog_pars_fragment = '#ifdef USE_FOG\n varying vec4 vFogC; uniform vec3 fogColor; uniform float fogNear, fogFar;\n#endif';
-    C.fog_fragment = '#ifdef USE_FOG\n gl_FragColor.rgb = mix(gl_FragColor.rgb, vFogC.rgb, vFogC.a);\n#endif';
-  } else {
-    C.fog_pars_vertex = '#ifdef USE_FOG\n varying vec3 vFogW;\n#endif';
-    C.fog_vertex = '#ifdef USE_FOG\n vFogW = (vec4(mvPosition.xyz, 0.0) * viewMatrix).xyz;\n#endif';
-    C.fog_pars_fragment = `#ifdef USE_FOG
+  C.fog_pars_vertex = '#ifdef USE_FOG\n varying vec3 vFogW;\n#endif';
+  C.fog_vertex = '#ifdef USE_FOG\n vFogW = (vec4(mvPosition.xyz, 0.0) * viewMatrix).xyz;\n#endif';
+  C.fog_pars_fragment = `#ifdef USE_FOG
  varying vec3 vFogW; uniform vec3 fogColor; uniform float fogNear, fogFar;
  #include <haze>
 #endif`;
-    C.fog_fragment = `#ifdef USE_FOG
- { vec3 FW = vFogW; float fd = length(FW), ${F}
-   gl_FragColor.rgb = mix(gl_FragColor.rgb, linearToOutputTexel(vec4(hazeColor(FW), 1.0)).rgb, f); }
+  C.fog_fragment = `#ifdef USE_FOG
+ { float fd = length(vFogW);
+   float f = 1.0 - exp(-pow(fd / ${p.haze.toFixed(1)}, 1.35) * mix(1.35, 0.85, smoothstep(-60.0, 120.0, vFogW.y)));
+   f = max(f, smoothstep(2150.0, 2700.0, fd));
+   gl_FragColor.rgb = mix(gl_FragColor.rgb, linearToOutputTexel(vec4(hazeColor(vFogW), 1.0)).rgb, f); }
 #endif`;
-  }
   // Schatten am Rand der Schattenkarte weich ausblenden
   if (!C.shadowmap_pars_fragment.includes('sEdge')) {
     C.shadowmap_pars_fragment = C.shadowmap_pars_fragment.replace('return mix( 1.0, shadow, shadowIntensity );',

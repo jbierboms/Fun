@@ -26,11 +26,11 @@ export class Signs {
   constructor(world) {
     this.world = world;
     this.cells = new Map(); this.done = new Set(); this.count = 0; this.t = 0;
-    this.view = (world.city ? 120 : 420) * world.q.signs;
+    this.view = world.city ? 120 : 420;
     this.tex = new THREE.DataTexture(new Uint8Array(AW * AH * 4), AW, AH);
     Object.assign(this.tex, { colorSpace: THREE.SRGBColorSpace, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: true, anisotropy: 8, needsUpdate: true });
     this.c = document.createElement('canvas'); this.c.width = SW; this.c.height = SH; this.ctx = this.c.getContext('2d', { willReadFrequently: true });
-    this.src = new THREE.CanvasTexture(this.c); this.src.flipY = false; this.src.generateMipmaps = false; this.src.minFilter = THREE.LinearFilter; this.src.colorSpace = THREE.SRGBColorSpace;
+    this.src = new THREE.CanvasTexture(this.c); this.src.flipY = false; this.src.colorSpace = THREE.SRGBColorSpace;
     // Felder: 24 breite, 32 quadratische
     this.free = { wide: [], sq: [] }; this.slots = new Map();
     for (let r = 0; r < 8; r++) for (let c = 0; c < 4; c++) if (r < 6) this.free.wide.push([c * SW, r * SH, SW, SH]); else for (let q = 0; q < 4; q++) this.free.sq.push([c * SW + q * SH, r * SH, SH, SH]);
@@ -165,7 +165,7 @@ diffuseColor.rgb = gl_FrontFacing || vTwo > 0.5 ? st.rgb : vec3(0.32);`)
   update(dt, px, pz, renderer) {
     this.t -= dt;
     if (this.t > 0 || !this.count) return;
-    this.t = 0.2; this.tick = (this.tick || 0) + 1; this.budget = 1;
+    this.t = 0.15; this.tick = (this.tick || 0) + 1; this.budget = 2;
     const near = [], V = this.view, m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), p = new THREE.Vector3(), s = new THREE.Vector3();
     for (let i = Math.floor((px - V) / CELL); i <= Math.floor((px + V) / CELL); i++) for (let j = Math.floor((pz - V) / CELL); j <= Math.floor((pz + V) / CELL); j++) for (const o of this.cells.get(i + ',' + j) || []) { const d = Math.hypot(o.x - px, o.z - pz); if (d < V) near.push([d, o]); }
     near.sort((a, b) => a[0] - b[0]);
@@ -181,7 +181,7 @@ diffuseColor.rgb = gl_FrontFacing || vTwo > 0.5 ? st.rgb : vec3(0.32);`)
         this.uv.setXYZW(n, r[0] / AW, r[1] / AH, r[2] / AW, r[3] / AH); this.two.setX(n++, t.two);
       }
     }
-    this.plates.count = n; this.poles.count = k; this.plates.visible = n > 0; this.poles.visible = k > 0;
+    this.plates.count = n; this.poles.count = k;
     for (const a of [this.uv, this.two, this.plates.instanceMatrix, this.poles.instanceMatrix]) a.needsUpdate = true;
   }
 }

@@ -2,10 +2,8 @@
 import * as THREE from 'three';
 import { clamp, segProject } from './util.js';
 import { roundRect } from './dash.js';
-import { mergeStatic } from './merge.js';
 
-const S = 512, MAP = 580, // MAP: halbe Kante des Kartenbilds in Punkten der Anzeige
-   FONT = 'system-ui, "Segoe UI", sans-serif';
+const S = 512, FONT = 'system-ui, "Segoe UI", sans-serif';
 // OSRM-Server mit OSM-Daten; ohne Antwort rechnet das Spiel auf den schon geladenen Strassen selbst
 const ROUTERS = ['https://routing.openstreetmap.de/routed-car', 'https://router.project-osrm.org'];
 const TURN = { uturn: [180, 'Wenden'], 'sharp left': [-135, 'Scharf links'], left: [-90, 'Links abbiegen'], 'slight left': [-45, 'Halb links'], straight: [0, 'Geradeaus'], 'slight right': [45, 'Halb rechts'], right: [90, 'Rechts abbiegen'], 'sharp right': [135, 'Scharf rechts'] };
@@ -15,19 +13,16 @@ export class Navi {
   constructor(world, model, { night = false } = {}) {
     this.world = world;
     this.dest = null; this.route = null; this.t = 0; this.off = 0; this.last = 0; this.token = 0;
-    this.c = document.createElement('canvas'); this.c.width = this.c.height = world.q.nav[0]; this.f = this.c.width / S;
+    this.c = document.createElement('canvas'); this.c.width = this.c.height = S;
     this.ctx = this.c.getContext('2d');
     this.tex = new THREE.CanvasTexture(this.c); this.tex.colorSpace = THREE.SRGBColorSpace; this.tex.anisotropy = 4;
-    // Kartenbild (Norden oben), wird nur gelegentlich und in kleinen Schritten neu gemalt
-    const mk = () => { const c = document.createElement('canvas'); c.width = c.height = Math.round(2 * MAP * this.f); return { c, x: c.getContext('2d') }; };
-    this.map = null; this.spare = [mk(), mk()];
     // Geraet links neben den Instrumenten
     const g = (this.device = new THREE.Group()), std = new THREE.MeshStandardMaterial({ color: 0x15161a, metalness: 0.4, roughness: 0.45 });
     const box = new THREE.Mesh(new THREE.BoxGeometry(0.136, 0.136, 0.016), std); box.position.z = -0.0095;
     const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.007, 0.09, 8), std); arm.position.set(0.03, -0.075, -0.03); arm.rotation.x = 0.6;
     const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.124, 0.124), new THREE.MeshBasicMaterial({ map: this.tex, fog: false, toneMapped: false }));
     scr.material.color.setScalar(night ? 0.65 : 1);
-    g.add(box, arm, scr); mergeStatic(g, [], true);
+    g.add(box, arm, scr);
     g.position.set(-0.205, 0.035, 0.012); g.rotation.y = 0.3;
     model.userData.dashAnchor.add(g);
     this.onMessage = () => {};
@@ -136,43 +131,27 @@ export class Navi {
       if (d.d < 28 || (r && r.L - r.s < 15 && d.d < 120)) { this.onMessage('Ziel erreicht', d.name, 4, '#7dffa8'); this.clear(); }
       else if (!this.busy && performance.now() - this.last > 9000 && (this.off > 2.5 || (!r && performance.now() - this.last > 20000))) this._calc(bike);
     }
-    this._map(bike);
     this.t -= dt;
     if (this.t > 0) return;
-    this.t = this.world.q.nav[1];
+    this.t = 0.16;
     this.draw(bike, road);
   }
 
   // naechstes Manoever: {d, ...turn}
   next() { const r = this.route, t = r?.turns.find((q) => q.s > r.s - 4); return t ? { ...t, d: Math.max(0, t.s - r.s) } : null; }
 
-  _scale(bike) { const city = !!this.world.city; return (city ? 1.05 : 0.42) / (1 + bike.speed / (city ? 28 : 60)); }
-
-  // Kartenbild erneuern, sobald man an den Rand kommt, der Massstab nicht mehr passt oder Neues geladen ist
-  _map(bike) {
-    if (!this.job) {
-      const m = this.map, k = this._scale(bike), w = this.world, n = w.network.roads.length * 1e5 + w.land.areas.length, now = performance.now();
-      if (m && k > m.k * 0.82 && k < m.k * 1.35 && Math.hypot(bike.pos.x - m.px, bike.pos.z - m.pz) < 70 / m.k && !(n !== m.n && now - m.at > 2500)) return;
-      const next = this.spare.find((c) => c !== m);
-      this.job = this._paint(Object.assign(next, { px: bike.pos.x + bike.forward.x * 60 / k, pz: bike.pos.z + bike.forward.z * 60 / k, k: k * 0.95, n, at: now }));
-    }
-    if (!this.map) for (const _ of this.job); else if (!this.job.next().done) return;
-    this.job = null;
-  }
-
-  * _paint(m) {
-    const { x, k, px, pz } = m, w = this.world, light = !(w.pal.stars > 0), R = MAP / k, f = this.f;
-    let t0 = performance.now();
-    const pause = () => performance.now() - t0 > 0.6;
-    x.setTransform(1, 0, 0, 1, 0, 0); x.fillStyle = light ? '#e8e4d8' : '#1a1d2b'; x.fillRect(0, 0, m.c.width, m.c.height);
-    x.setTransform(k * f, 0, 0, k * f, (R - px) * k * f, (R - pz) * k * f);
+  draw(bike, roadName) {
+    const x = this.ctx, w = this.world, city = !!w.city, k = (city ? 1.05 : 0.42) / (1 + bike.speed / (city ? 28 : 60)), cx = S / 2, cy = 318, R = 420 / k, px = bike.pos.x, pz = bike.pos.z;
+    const light = !(w.pal.stars > 0);
+    x.setTransform(1, 0, 0, 1, 0, 0); x.fillStyle = light ? '#e8e4d8' : '#1a1d2b'; x.fillRect(0, 0, S, S);
+    // Karte dreht sich mit: Fahrtrichtung ist oben
+    x.save(); x.translate(cx, cy); x.rotate(bike.yaw); x.scale(k, k); x.translate(-px, -pz);
     for (const a of w.land.areas) {
       const b = a.bbox;
       if (a.kind === 'pflaster' || a.kind === 'wohnen' || b.minX > px + R || b.maxX < px - R || b.minZ > pz + R || b.maxZ < pz - R) continue;
       x.fillStyle = a.water ? (light ? '#9cc6e8' : '#1d3b5c') : a.kind === 'acker' ? (light ? '#dcc9a8' : '#33291f') : a.kind === 'wood' ? (light ? '#a5c794' : '#1a3022') : light ? '#c3dcae' : '#20382c'; x.beginPath();
       for (const ring of [...a.rings, ...a.holes]) { ring.forEach((p, i) => (i ? x.lineTo(p[0], p[1]) : x.moveTo(p[0], p[1]))); x.closePath(); }
       x.fill('evenodd');
-      if (pause()) { yield; t0 = performance.now(); }
     }
     x.lineCap = x.lineJoin = 'round';
     const near = w.network.roads.filter((r) => r.y && !(r.bbox.minX > px + R || r.bbox.maxX < px - R || r.bbox.minZ > pz + R || r.bbox.maxZ < pz - R));
@@ -182,19 +161,7 @@ export class Navi {
       const W = Math.max(r.width, (big(r) ? 9 : 5.5) / k);
       x.lineWidth = W + (pass ? 0 : 3 / k); x.strokeStyle = pass ? (big(r) ? (light ? '#ffd27a' : '#8a6b2c') : light ? '#ffffff' : '#4a5068') : light ? '#b9b2a2' : '#0e101a';
       line(r);
-      if (pause()) { yield; t0 = performance.now(); }
     }
-    this.map = m;
-  }
-
-  draw(bike, roadName) {
-    if (!this.map) this._map(bike);
-    const x = this.ctx, w = this.world, k = this._scale(bike), cx = S / 2, cy = 318, R = 420 / k, px = bike.pos.x, pz = bike.pos.z, m = this.map, f = this.f, M = MAP / m.k;
-    x.setTransform(f, 0, 0, f, 0, 0); x.fillStyle = w.pal.stars > 0 ? '#1a1d2b' : '#e8e4d8'; x.fillRect(0, 0, S, S);
-    // Karte dreht sich mit: Fahrtrichtung ist oben
-    x.save(); x.translate(cx, cy); x.rotate(bike.yaw); x.scale(k, k); x.translate(-px, -pz);
-    x.drawImage(m.c, m.px - M, m.pz - M, 2 * M, 2 * M);
-    x.lineCap = x.lineJoin = 'round';
     const r = this.route;
     if (r) {
       x.strokeStyle = '#1f7bff'; x.lineWidth = 11 / k; x.beginPath(); x.moveTo(px, pz);

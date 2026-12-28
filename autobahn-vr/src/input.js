@@ -20,8 +20,6 @@ export class Input {
     this.sensitivity = 1;
     this.manual = false; // Handschaltung: A/X bzw. Stick schalten
     this.menuPrev = {};
-    this.lookX = this.lookY = 0; // rechter Stick
-    this.padSeen = false;
 
     addEventListener('keydown', (e) => {
       if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) return;
@@ -66,18 +64,6 @@ export class Input {
   menuEdges() {
     const p = this.menuPrev, now = performance.now(), out = { x: 0, y: 0, ok: false, trig: {} };
     let ax = 0, ay = 0;
-    const once = (k, on) => { const e = on && !p[k]; p[k] = on; return e; }, pad = this.renderer.xr.isPresenting ? null : this.pad();
-    out.back = false;
-    if (pad) {
-      ax = pad.x || pad.dx; ay = pad.y || pad.dy;
-      if (once('pA', pad.a)) out.ok = true;
-      if (once('pB', pad.b)) out.back = true;
-    }
-    if (!this.renderer.xr.isPresenting) {
-      const k = (...l) => l.some((c) => this.keys.has(c)) ? 1 : 0;
-      ax = ax || k('ArrowRight', 'KeyD') - k('ArrowLeft', 'KeyA'); ay = ay || k('ArrowDown', 'KeyS') - k('ArrowUp', 'KeyW');
-      if (once('kE', !!k('Enter', 'Space'))) out.ok = true;
-    }
     for (const h of ['left', 'right']) {
       const [x, y] = this._axes(h), t = this._btn(h, 0) > 0.6, a = this._btn(h, 4) > 0.5;
       if (Math.abs(x) > Math.abs(ax)) ax = x; if (Math.abs(y) > Math.abs(ay)) ay = y;
@@ -107,31 +93,7 @@ export class Input {
     return pressed && !was;
   }
 
-  // Controller ausserhalb von VR, auf einen Nenner gebracht. null = keiner angeschlossen.
-  // Normale Gamepads, unbekannte Belegungen (gleiche Reihenfolge angenommen) und getrennte VR-Controller.
-  pad() {
-    const all = [...(navigator.getGamepads?.() || [])].filter((g) => g && g.connected !== false && (g.buttons.length > 3 || g.axes.length > 1));
-    if (!all.length) return null;
-    const b = (g, i) => { const v = g?.buttons[i]; return v ? Math.max(v.value || 0, v.pressed ? 1 : 0) : 0; }, ax = (g, i) => DZ(g?.axes[i] || 0, 0.1);
-    const one = (g, hand) => { const o = g.axes.length >= 4 ? 2 : 0; return hand === 'left'
-      ? { x: ax(g, o), y: ax(g, o + 1), lt: b(g, 0), rt: 0, rx: 0, ry: 0, x_: b(g, 4), y_: b(g, 5), start: b(g, 3) }
-      : { x: 0, y: 0, lt: 0, rt: b(g, 0), rx: ax(g, o), ry: ax(g, o + 1), a: b(g, 4), b: b(g, 5), rb: b(g, 3) }; };
-    const list = all.map((g) => {
-      const hand = g.hand || (g.mapping === 'xr-standard' ? (/left/i.test(g.id) ? 'left' : 'right') : '');
-      if (hand) return one(g, hand);
-      return { x: ax(g, 0), y: ax(g, 1), rx: ax(g, 2), ry: ax(g, 3), lt: b(g, 6), rt: b(g, 7), a: b(g, 0), b: b(g, 1), x_: b(g, 2), y_: b(g, 3), lb: b(g, 4), rb: b(g, 5), sel: b(g, 8), start: b(g, 9), dx: b(g, 15) - b(g, 14), dy: b(g, 13) - b(g, 12) };
-    });
-    const m = { gp: all.find((g) => g.vibrationActuator) || all[0] }, big = (k) => list.reduce((v, o) => (Math.abs(o[k] || 0) > Math.abs(v) ? o[k] : v), 0);
-    for (const k of ['x', 'y', 'rx', 'ry', 'lt', 'rt', 'dx', 'dy']) m[k] = big(k);
-    for (const k of ['a', 'b', 'x_', 'y_', 'lb', 'rb', 'sel', 'start']) m[k] = big(k) > 0.5;
-    return m;
-  }
-
   pulse(hand, intensity, ms) {
-    if (!this.renderer.xr.isPresenting) {
-      if (this.out.source === 'gamepad') try { this.pad()?.gp.vibrationActuator?.playEffect('dual-rumble', { duration: ms, strongMagnitude: Math.min(1, intensity), weakMagnitude: Math.min(1, intensity * 0.6) })?.catch?.(() => {}); } catch { /* egal */ }
-      return;
-    }
     const hands = hand === 'both' ? ['left', 'right'] : [hand];
     for (const h of hands) {
       const act = this.hands[h]?.userData.source?.gamepad?.hapticActuators?.[0];
@@ -165,21 +127,25 @@ export class Input {
     if (this.edges.has('KeyQ')) ev.shift = -1;
     this.edges.clear();
 
-    // --- Controller ohne VR ---
-    const p = xr ? null : this.pad();
-    this.lookX = p?.rx || 0; this.lookY = p?.ry || 0;
-    if (p) {
-      const x = p.x || p.dx, gas = Math.max(p.rt, p.a ? 1 : 0), stop = Math.max(p.lt, p.b ? 1 : 0);
-      if (x || gas > 0.02 || stop > 0.02) {
-        source = 'gamepad'; this.padSeen = true;
-        if (x) steer = Math.sign(x) * Math.abs(x) ** 1.7;
-        throttle = Math.max(throttle, gas); brake = Math.max(brake, stop);
+    // --- Gamepad (Desktop) ---
+    if (!xr) {
+      for (const gp of navigator.getGamepads ? navigator.getGamepads() : []) {
+        if (!gp || gp.mapping !== 'standard') continue;
+        const gx = DZ(gp.axes[0] || 0, 0.1);
+        const rt = gp.buttons[7]?.value || 0, lt = gp.buttons[6]?.value || 0;
+        if (Math.abs(gx) > 0 || rt > 0.02 || lt > 0.02) {
+          source = 'gamepad';
+          steer = Math.sign(gx) * gx * gx;
+          throttle = Math.max(throttle, rt, gp.buttons[0]?.pressed ? 1 : 0);
+          brake = Math.max(brake, lt, gp.buttons[1]?.pressed ? 1 : 0);
+        }
+        if (this._edge('gp3', !!gp.buttons[3]?.pressed)) ev.camera = true;
+        if (this._edge('gp2', !!gp.buttons[2]?.pressed)) ev.respawn = true;
+        if (this._edge('gp5', !!gp.buttons[5]?.pressed)) ev.shift = 1;
+        if (this._edge('gp4', !!gp.buttons[4]?.pressed)) ev.shift = -1;
+        if (this._edge('gp9', !!gp.buttons[9]?.pressed)) ev.pause = true;
+        break;
       }
-      if (this._edge('gpY', p.y_)) ev.camera = true;
-      if (this._edge('gpX', p.x_)) ev.respawn = true;
-      if (this._edge('gpRB', p.rb)) ev.shift = 1;
-      if (this._edge('gpLB', p.lb)) ev.shift = -1;
-      if (this._edge('gpS', p.start || p.sel)) ev.vrMenu = true;
     }
 
     // --- VR ---

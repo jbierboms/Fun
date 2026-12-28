@@ -1,5 +1,4 @@
 // OSM-Autobahndaten ueber die Overpass-API (mit Cache im Browser).
-import { parseOsm } from './background.js';
 import { buildMockCity, buildMockElements, buildMockLand } from './mock.js';
 
 const ENDPOINTS = [
@@ -35,18 +34,12 @@ const cityQuery = (b) => {
     'way["landuse"~"^(grass|forest|farmland|farmyard|cemetery|meadow|recreation_ground|village_green|greenfield|allotments|orchard|vineyard|residential|industrial|commercial|retail|railway)$"]',
     'way["natural"~"^(water|wood|grassland|heath|scrub)$"]', 'relation["natural"="water"]["type"="multipolygon"]', 'node["natural"="tree"]',
   ];
-  // Rampen und die Strassen daran immer zusammen, auch wenn die Kachelgrenze durch die Anschlussstelle laeuft
-  const big = '"highway"~"^(motorway_link|trunk|primary|secondary|tertiary|unclassified|primary_link|secondary_link|tertiary_link)$"';
-  return `[out:json][timeout:60];way[${big}](${b})->.x;node(w.x)->.n;(${parts.map((p) => `${p}(${b});`).join('')}way(bn.n)[${big}];);out geom;`;
+  return `[out:json][timeout:60];(${parts.map((p) => `${p}(${b});`).join('')});out geom;`;
 };
 
 // Autobahn: Wiesen, Aecker, Wald, Wasser und Ortschaften rundum
 export const LAND_TILE = 0.05;
 const landQuery = (b) => `[out:json][timeout:60];(way["landuse"~"^(farmland|meadow|grass|forest|residential|industrial|commercial|orchard|vineyard|farmyard)$"](${b});relation["landuse"~"^(farmland|meadow|forest|residential)$"]["type"="multipolygon"](${b});way["natural"~"^(water|wood|grassland|heath|scrub)$"](${b});relation["natural"~"^(water|wood)$"]["type"="multipolygon"](${b}););out geom;`;
-
-// Autobahnen, dazu die Strassen an den Auffahrten: was eine Rampe beruehrt und drei Strassenstuecke weiter
-const CONNECT = 'primary|secondary|tertiary|unclassified|primary_link|secondary_link|tertiary_link', HOPS = 3;
-const roadQuery = (b) => `[out:json][timeout:90];way["highway"~"^(${HW})$"](${b})->.a;way.a["highway"~"_link$"]->.s;${`node(w.s)->.n;way(bn.n)["highway"~"^(${CONNECT})$"]->.s;(.a;.s;)->.a;`.repeat(HOPS)}.a out body geom;`;
 
 export async function fetchWays(bb, { mock = false, city = false, land = false, onStatus } = {}) {
   if (land && mock) return mock === true ? buildMockLand() : [];
@@ -54,28 +47,27 @@ export async function fetchWays(bb, { mock = false, city = false, land = false, 
   if (mock) return mock.elements ? mock.elements() : buildMockElements(bb);
   const box = [bb.s, bb.w, bb.n, bb.e].map(r4).join();
   const only = (l) => (city || land ? l : l.filter((e) => e.type === 'way'));
-  const plain = `[out:json][timeout:90];way["highway"~"^(${HW})$"](${box});out body geom;`, q = land ? landQuery(box) : city ? cityQuery(box) : roadQuery(box);
+  const q = land ? landQuery(box) : city ? cityQuery(box) : `[out:json][timeout:90];way["highway"~"^(${HW})$"](${box});out body geom;`;
   const qs = '?data=' + encodeURIComponent(q);
 
   let cache = null;
   try { cache = await caches.open(CACHE); } catch { /* kein Cache (z.B. http) */ }
   if (cache) {
     const hit = await cache.match(ENDPOINTS[0] + qs);
-    if (hit) return only((await parseOsm(await hit.arrayBuffer())).elements);
+    if (hit) return only((await hit.json()).elements);
   }
 
   let lastErr;
   for (let attempt = 0; attempt < 2; attempt++) {
-    // zweiter Durchgang: nur die Autobahnen, das schaffen auch ueberlastete Server
-    const qs = '?data=' + encodeURIComponent(!attempt || land || city ? q : plain);
     for (const ep of ENDPOINTS) {
       try {
         onStatus?.(`Lade ${city ? 'Stadt' : 'Autobahnen'} (${new URL(ep).host}) …`);
-        const res = await fetch(ep + qs, { signal: AbortSignal.timeout(attempt ? 90000 : 30000) });
+        const res = await fetch(ep + qs);
         if (!res.ok) throw new Error('HTTP ' + res.status);
-        const json = await parseOsm(await res.arrayBuffer());
+        const text = await res.text();
+        const json = JSON.parse(text);
         if (cache && !json.remark) {
-          cache.put(ENDPOINTS[0] + qs, new Response(json.buf, { headers: { 'content-type': 'application/json' } }))
+          cache.put(ENDPOINTS[0] + qs, new Response(text, { headers: { 'content-type': 'application/json' } }))
             .catch(() => {});
         }
         if (/runtime error/.test(json.remark || '') && !json.elements.length) throw new Error(json.remark);

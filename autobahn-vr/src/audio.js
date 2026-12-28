@@ -146,8 +146,6 @@ export class EngineAudio {
 
     this.p = { rpm: this.rpm * (1 + (Math.random() - 0.5) * 0.004), load: this.blip > 0 ? 0.7 : throttle, cut: this.cut > 0 ? 1 : 0 };
     if (!this.ctx) return;
-    if ((this.send = (this.send || 0) + dt) < 0.02) return; // 50 Hz genuegen, der Klangkern glaettet selbst
-    dt = this.send; this.send = 0;
     this.node?.port?.postMessage?.(this.p);
     const t = this.ctx.currentTime;
     this.engineGain.gain.setTargetAtTime(0.42 + throttle * 0.28, t, 0.05);

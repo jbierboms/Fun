@@ -12,12 +12,11 @@ export function buildRoute(world, track) {
   if (track.circuit) return circuitRoute(net, track.laps);
   const s = proj.toLocal(track.start[0], track.start[1]);
   const e = proj.toLocal(track.end[0], track.end[1]);
-  const side = (r) => r.kind === 'street' && r.tags.highway !== 'trunk'; // Landstrassen an den Auffahrten: keine Abkuerzung
-  const main = (r) => r.kind !== 'link' && !side(r);
+  const main = (r) => r.kind !== 'link';
   const sIds = net.nodesNear(s.x, s.z, 1500, main).slice(0, 16).map((n) => n.id);
   const eIds = net.nodesNear(e.x, e.z, 1500, main).slice(0, 16).map((n) => n.id);
   if (!sIds.length || !eIds.length) return null;
-  const res = net.route(sIds, eIds, side);
+  const res = net.route(sIds, eIds);
   if (!res || !res.edges.length) return null;
   const pts = [];
   for (const ed of res.edges) {

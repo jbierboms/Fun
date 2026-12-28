@@ -1,6 +1,5 @@
 // Hoehendaten aus den freien Terrarium-Kacheln (AWS Open Data / Mapzen).
 import { D2R, fbm } from './util.js';
-import { decodeHeights } from './background.js';
 
 const Z = 12;
 const N = 1 << Z;
@@ -29,7 +28,17 @@ export class Elevation {
       try {
         const res = await fetch(URL(x, y), { mode: 'cors' });
         if (!res.ok) throw new Error(res.status);
-        const h = await decodeHeights(await res.blob());
+        const bmp = await createImageBitmap(await res.blob());
+        const c = typeof OffscreenCanvas !== 'undefined'
+          ? new OffscreenCanvas(256, 256)
+          : Object.assign(document.createElement('canvas'), { width: 256, height: 256 });
+        const ctx = c.getContext('2d', { willReadFrequently: true });
+        ctx.drawImage(bmp, 0, 0);
+        const d = ctx.getImageData(0, 0, 256, 256).data;
+        const h = new Float32Array(256 * 256);
+        for (let i = 0; i < h.length; i++) {
+          h[i] = d[i * 4] * 256 + d[i * 4 + 1] + d[i * 4 + 2] / 256 - 32768;
+        }
         this.tiles.set(key, h);
       } catch (e) {
         console.warn('Hoehenkachel fehlgeschlagen', key, e);

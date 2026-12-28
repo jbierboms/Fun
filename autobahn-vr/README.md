@@ -15,12 +15,11 @@ Dann <http://localhost:8080> öffnen. Für VR muss die Seite über **HTTPS** ode
 
 ### Steam Frame / SteamVR
 - Am PC Chrome oder Edge öffnen, SteamVR als OpenXR-Runtime einstellen und die Frame verbinden.
-- Spiel starten und auf **„In VR fahren“** klicken. **„Ohne VR fahren“** startet am Bildschirm, mit Controller oder Tastatur.
-- Ruckelt es: **Grafik niedrig**. Die Zeile „Leistung“ im Menü „Motorrad und Grafik“ zeigt Bildrate und Auflösung.
+- Spiel starten und oben rechts auf **„In VR fahren“** klicken.
 - Mit `?mock=1` lädt ein Offline-Testgelände ohne Kartendaten.
 
 ## Modi
-- **Freie Fahrt:** Startort wählen (Liste, Suche oder Koordinaten). Die Karte lädt während der Fahrt in 0,1°-Kacheln nach. An Anschlussstellen kommen die Straßen dazu, auf die die Rampen führen (drei Straßenstücke weit).
+- **Freie Fahrt:** Startort wählen (Liste, Suche oder Koordinaten). Die Karte lädt während der Fahrt in 0,1°-Kacheln nach.
 - **Stadt:** Freies Fahren durch echte Städte (Liste oder Suche). Straßen, Gebäudeumrisse, Höhen, Parks und Wasser kommen aus OpenStreetMap, nachgeladen in 0,02°-Kacheln. Häuser stehen nur dort, wo OSM welche verzeichnet, in der dort eingetragenen Höhe oder Etagenzahl (ohne Angabe: zwei Etagen); Kirchen, Moscheen, Rathäuser, Türme und Schornsteine haben eigene Formen. Mit Verkehr, geparkten Autos (keine/wenige/viele), Laternen und festen Hauswänden. Keine Ampeln, überall Rechtsverkehr. „Teststadt“ läuft offline.
 - **Zeitrennen:** Feste Strecken mit Checkpoints, Countdown, Zwischenzeiten, Bestzeit und Ghost. Die Daten liegen in `localStorage`.
 
@@ -41,7 +40,7 @@ Fahrleistung, Schräglagengrenze, Getriebe und Klang stehen in `src/specs.js`.
 | | |
 |---|---|
 | Desktop | W/↑ Gas, S/↓ Bremse, A/D Lenken, C Kamera, R zurück auf die Straße, E/Q hoch-/runterschalten, P Pause, M Ton |
-| Controller (ohne VR) | Linker Stick lenken, RT oder A Gas, LT oder B Bremse (im Stand rückwärts), rechter Stick umsehen, RB/LB schalten, Y Kamera, X zurück auf die Straße, Start Menü. Auch die Startseite lässt sich damit bedienen |
+| Gamepad | RT Gas, LT Bremse, linker Stick lenken, RB/LB schalten |
 | VR-Lenker | Beide Griff-Tasten halten. Unter ca. 25 km/h wie Fahrrad: Lenker nach rechts drehen → Rechtskurve. Schneller mit Gegenlenken: rechten Griff nach vorne drücken → Schräglage rechts → Rechtskurve, Druck halten hält die Schräglage. Gewechselt wird bei geradem Lenker. Rechte Hand nach hinten drehen = Gas (oder rechter Trigger), linker Trigger = Bremse |
 | VR-Stick | Linker Stick lenken, rechter Trigger Gas, linker Trigger Bremse |
 | VR-Menü | Y oder einen Stick drücken: Ort, Strecke, Motorrad, Kamera, Schaltung usw. wechseln, ohne VR zu verlassen. Bedienung mit Zeigen + Trigger oder Stick + A |
@@ -65,8 +64,6 @@ Fahrleistung, Schräglagengrenze, Getriebe und Klang stehen in `src/specs.js`.
 - **Motorsound:** Synthese im AudioWorklet (`src/engine-dsp.js`): Zündimpulse je Zylinder laufen durch Krümmer- und Endrohr-Laufzeitleitungen, dazu Ansauggeräusch, Schubknallen, Schaltunterbrechung und Tunnelhall.
 - **Kreuzungen:** `RoadNetwork.blend()` ist eine durchgehende Höhenfunktion über alle Straßen, die Bild und Physik gemeinsam nutzen.
 - **Boden:** `src/land.js` malt Wiesen, Äcker, Wald, Wasser und Pflaster aus OSM je Geländekachel in eine kleine Karte. Auf der Autobahn stehen erfundene Häuser nur in Wohngebieten der Karte. Ohne Kartendaten gilt die erfundene Landschaft.
-- **Auffahrten:** `rampMouths()` in `src/roads.js` macht das letzte Stück einer Rampe zur Straße, damit es an der Kreuzungslogik teilnimmt. Rund um Auffahrten gibt es keine Gehwege, solange OSM keine kennt.
-- **Leistung:** `src/quality.js` enthält die Grafikstufen und nimmt bei Einbrüchen die Sichtweite zurück (am Bildschirm auch die Auflösung). Kartendaten und Höhenkacheln werden in einem Worker gelesen (`src/worker.js`), alles Übrige entsteht in kleinen Portionen je Bild.
 - **Schilder:** `src/signs.js` (Straßennamen, Tempolimit, Stopp, Vorfahrt, Einbahn), alle in einer gemeinsamen Textur.
 - **Navi:** `src/nav.js` (Karte, Kompass, Route).
 - **Stadt:** `src/city.js` baut Häuser aus OSM-Umrissen in kleinen Schritten während der Fahrt; Fenster entstehen im Shader.

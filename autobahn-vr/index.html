@@ -44,11 +44,7 @@
   legend { color: var(--mut); padding: 0 6px; }
   .opts { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 18px; }
   .opts select { width: auto; }
-  .go { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
-  #menu :focus-visible { outline: 3px solid #7fd8ff; outline-offset: 2px; }
-  #start, #startvr { flex: 1 1 200px; padding: 14px; font-size: 18px; font-weight: 700; border: 0; border-radius: 12px; background: linear-gradient(90deg, #ff8f5a, #ff5f8a); color: #1a0f0a; }
-  #startvr { background: linear-gradient(90deg, #7fd8ff, #8f9bff); }
-  .go [hidden] { display: none; }
+  #start { margin-top: 18px; width: 100%; padding: 14px; font-size: 18px; font-weight: 700; border: 0; border-radius: 12px; background: linear-gradient(90deg, #ff8f5a, #ff5f8a); color: #1a0f0a; }
   #start:disabled { opacity: 0.6; }
   #status { min-height: 1.4em; margin-top: 10px; color: var(--mut); text-align: center; }
   #status.err { color: #ff7a7a; }
@@ -116,7 +112,7 @@
       <legend>Optionen</legend>
       <div class="opts">
         <label class="row">Tageszeit <select id="palette"></select></label>
-        <label class="row">Grafik <select id="gfx"><option value="niedrig">niedrig (für flüssiges VR)</option><option value="mittel">mittel</option><option value="hoch">hoch</option></select></label>
+        <label class="row">Grafik <select id="gfx"><option value="niedrig">niedrig (ohne Schatten)</option><option value="mittel">mittel</option><option value="hoch">hoch</option></select></label>
         <label class="row">Vignette <select id="vignette"><option value="0">aus</option><option value="0.35">schwach</option><option value="0.6">mittel</option><option value="1">stark</option></select></label>
         <label class="row"><input type="checkbox" id="traffic"> Verkehr</label>
         <label class="row">Parkende Autos <select id="parked"><option value="keine">keine</option><option value="wenig">wenige</option><option value="viele">viele</option></select></label>
@@ -125,11 +121,9 @@
         <label class="row">VR-Lenkung <input type="range" id="sens" min="0.4" max="1.6" step="0.05" style="flex:1"> <span id="sensv"></span></label>
       </div>
     </fieldset>
-    <div class="go"><button id="start">Ohne VR fahren</button><button id="startvr" hidden>In VR fahren</button></div>
-    <div id="padinfo" class="sub" hidden>🎮 Controller erkannt: Stick = auswählen, A = drücken, Start = losfahren</div>
-    <div id="novr" class="sub" hidden>Dieser Browser meldet kein VR-Headset. Fahren am Bildschirm geht mit Controller oder Tastatur.</div>
+    <button id="start">Losfahren</button>
     <div id="status"></div>
-    <div class="foot">Kartendaten © <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap-Mitwirkende</a> (ODbL) · Höhen: Terrain Tiles (Mapzen / AWS Open Data) · Controller, Tastatur (W A S D) oder VR (WebXR)</div>
+    <div class="foot">Kartendaten © <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap-Mitwirkende</a> (ODbL) · Höhen: Terrain Tiles (Mapzen / AWS Open Data) · Desktop: W A S D · VR: Steam Frame / SteamVR (WebXR)</div>
   </div>
 </div>
 
@@ -171,8 +165,8 @@
         <tr><td>Maus ziehen</td><td>Umschauen (Doppelklick = zurück)</td></tr>
         <tr><td>R</td><td>Zurück auf die Straße / Checkpoint / Neustart nach Ziel</td></tr>
         <tr><td>N</td><td>Navi: Ziel eingeben</td></tr>
-        <tr><td>Esc · P · M</td><td>Menü (Pfeile + Enter) · Pause · Ton aus</td></tr>
-        <tr><td>Controller</td><td>Linker Stick lenken · RT (oder A) Gas · LT (oder B) Bremse, im Stand rückwärts · rechter Stick umschauen · RB/LB schalten · Y Kamera · X zurück auf die Straße · <b>Start = Menü</b> (Stick + A, B = zurück)</td></tr>
+        <tr><td>P · M · Esc</td><td>Pause · Ton aus · Menü</td></tr>
+        <tr><td>Gamepad</td><td>RT Gas · LT Bremse · linker Stick lenken · Y Kamera · X zurück · RB/LB schalten</td></tr>
         <tr><td>VR – Lenker</td><td>Beide Griff-Tasten halten = Lenker greifen (Haltung beim Greifen = geradeaus). <b>Langsam (unter ca. 25 km/h) wie Fahrrad:</b> Lenker nach rechts drehen → Rechtskurve. <b>Schneller mit Gegenlenken:</b> rechten Griff nach vorne drücken → Bike kippt nach rechts → Rechtskurve, Druck halten hält die Schräglage, Lenker gerade richtet auf. Rechte Hand tiefer nehmen hilft mit. Rechte Hand nach hinten drehen = Gas (oder rechter Trigger), linker Trigger = Bremse.</td></tr>
         <tr><td>VR – Stick</td><td>Linker Stick lenken · rechter Trigger Gas · linker Trigger Bremse</td></tr>
         <tr><td>VR – Tasten</td><td><b>Y oder Stick drücken = Menü</b> (Motorrad, Grafik, Ort, Adresse, Navi-Ziel, Kamera, Schaltung …) · B = zurück / Neustart · A/X = Ansicht zentrieren, bei Handschaltung A = hoch, X = runter (am Lenker auch Stick hoch/runter)</td></tr>

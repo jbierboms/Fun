@@ -70,10 +70,10 @@ void main(){
     scene.fog = new THREE.Fog(0xffffff, 200, 2500);
   }
 
-  apply(name, q, extra = {}) {
+  apply(name, extra = {}) {
     const p = PALETTES[name] || PALETTES.abend;
     this.palette = p;
-    installStyle(p, q);
+    installStyle(p);
     const u = this.uniforms;
     u.uZenith.value.set(p.zenith);
     u.uMid.value.set(p.mid);

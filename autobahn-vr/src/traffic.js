@@ -62,10 +62,9 @@ export class Traffic {
     this.world = world;
     this.enabled = enabled;
     this.cars = [];
-    const Q = world.q;
-    this.maxCars = world.city ? Q.cars : Math.min(30, Q.cars);
-    this.maxTrucks = world.city ? Math.min(4, Q.trucks) : Q.trucks;
-    const body = Q.lite ? new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }) : new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, metalness: 0.15, roughness: 0.38 });
+    this.maxCars = world.city ? 40 : 30;
+    this.maxTrucks = world.city ? 4 : 10;
+    const body = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, metalness: 0.15, roughness: 0.38 });
     const light = new THREE.MeshBasicMaterial({ vertexColors: true });
     this.sets = [
       ...Object.values(KINDS).map((k) => [new THREE.InstancedMesh(carGeo(k), body, this.maxCars), new THREE.InstancedMesh(carLights(), light, this.maxCars)]),
@@ -162,7 +161,7 @@ export class Traffic {
       const dist = 250 + Math.random() * 1100;
       let x = bike.pos.x + Math.cos(ang) * dist * 0.5 + fwd.x * dist * 0.6;
       let z = bike.pos.z + Math.sin(ang) * dist * 0.5 + fwd.z * dist * 0.6;
-      const nr = net.nearest(x, z, 150, (r) => r.oneway && r.kind !== 'link' && r.kind !== 'street');
+      const nr = net.nearest(x, z, 150, (r) => r.oneway && r.kind !== 'link');
       if (!nr) continue;
       const road = nr.road;
       const s = road.s[nr.i];
@@ -181,7 +180,7 @@ export class Traffic {
     const r = car.road;
     const end = r.nodes[r.nodes.length - 1];
     const occ = this.world.network.nodeOcc.get(end) || [];
-    const opts = occ.filter((o) => o.road !== r && o.road.oneway && o.road.kind !== 'street' && o.road.y && o.k < o.road.nodes.length - 1);
+    const opts = occ.filter((o) => o.road !== r && o.road.oneway && o.road.y && o.k < o.road.nodes.length - 1);
     if (!opts.length) return false;
     let pick = opts.find((o) => o.road.kind === r.kind && o.road.ref === r.ref) || opts.find((o) => o.road.kind !== 'link') || opts[0];
     car.s = pick.road.s[pick.road.origDense[pick.k]] + (car.s - r.length);
@@ -194,7 +193,7 @@ export class Traffic {
   update(dt, bike) {
     if (!this.enabled) return null;
     this.spawnTimer -= dt;
-    if (this.spawnTimer <= 0) { this.spawnTimer = 0.4; if (this.cars.length < (this.maxCars + this.maxTrucks) * (this.world.near ?? 1)) this._spawn(bike); }
+    if (this.spawnTimer <= 0) { this.spawnTimer = 0.4; if (this.cars.length < this.maxCars + this.maxTrucks) this._spawn(bike); }
     this.hitCooldown = Math.max(0, this.hitCooldown - dt);
     const net = this.world.network;
     let hit = null;
@@ -260,7 +259,7 @@ export class Traffic {
       m.setColorAt(m.count, c.col); m.setMatrixAt(m.count++, this._m); l.setMatrixAt(l.count++, this._m);
       this._m.compose(this._p, this._q, this._s.set(c.truck ? 3.6 : 2.7, 1, c.truck ? 16.8 : 5.6)); this.contact.setMatrixAt(this.contact.count++, this._m);
     }
-    for (const m of this.meshes) { m.visible = m.count > 0; if (!m.visible) continue; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
+    for (const m of this.meshes) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
     return hit;
   }
 }

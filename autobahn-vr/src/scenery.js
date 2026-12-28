@@ -3,11 +3,11 @@ import * as THREE from 'three';
 import { fbm, rng } from './util.js';
 import { aoShade, colored, mergeColored } from './style.js';
 
-function cloudGeometry(detail) {
+function cloudGeometry() {
   const r = rng(7), parts = [];
   for (let i = 0; i < 9; i++) {
     const u = (i / 8) * 2 - 1, s = (1 - 0.65 * u * u) * (0.85 + r() * 0.4);
-    const g = new THREE.IcosahedronGeometry(s, detail), p = g.attributes.position;
+    const g = new THREE.IcosahedronGeometry(s, 2), p = g.attributes.position;
     g.translate(u * 2.4, s * 0.45 + (r() - 0.5) * 0.2, (r() - 0.5) * 1.3);
     for (let k = 0; k < p.count; k++) if (p.getY(k) < 0) p.setY(k, p.getY(k) * 0.18); // flache Unterseite
     parts.push(colored(g, aoShade(-0.2, 1.3, 0.72, 1.05)));
@@ -16,7 +16,7 @@ function cloudGeometry(detail) {
 }
 
 export class Scenery {
-  constructor(scene, base, lite = false) {
+  constructor(scene, base) {
     this.scene = scene;
     // Wolken
     const N = 36;
@@ -26,7 +26,7 @@ export class Scenery {
       this.clouds.push({ x: (r() - 0.5) * 10000, z: (r() - 0.5) * 10000, y: 900 + r() * 500, s: 60 + r() * 90, yaw: r() * 6 });
     }
     this.cloudMat = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true, flatShading: true, fog: false, emissive: 0x000000 });
-    this.cloudMesh = new THREE.InstancedMesh(cloudGeometry(lite ? 1 : 2), this.cloudMat, N);
+    this.cloudMesh = new THREE.InstancedMesh(cloudGeometry(), this.cloudMat, N);
     this.cloudMesh.frustumCulled = false;
     scene.add(this.cloudMesh);
 
@@ -81,18 +81,14 @@ export class Scenery {
 
   update(dt, pos) {
     for (const m of this.ranges) m.position.set(pos.x, pos.y - 40, pos.z);
-    // Wolken ziehen als Ganzes; einzeln neu verteilt wird nur jede Sekunde
-    const drift = this.cloudMesh.position; drift.x += dt * 6; drift.y = pos.y;
-    if ((this.t = (this.t ?? 0) - dt) > 0) return;
-    this.t = 1;
-    const W = 10000, H = W / 2, dx0 = drift.x; drift.x = 0;
+    const W = 10000, H = W / 2;
     this.clouds.forEach((c, i) => {
-      c.x += dx0;
+      c.x += dt * 6;
       let dx = c.x - pos.x, dz = c.z - pos.z;
       if (dx > H) c.x -= W; else if (dx < -H) c.x += W;
       if (dz > H) c.z -= W; else if (dz < -H) c.z += W;
       this._q.setFromEuler(this._e.set(0, c.yaw, 0));
-      this._m.compose(this._p.set(c.x, c.y, c.z), this._q, this._s.set(c.s, c.s, c.s));
+      this._m.compose(this._p.set(c.x, pos.y + c.y, c.z), this._q, this._s.set(c.s, c.s, c.s));
       this.cloudMesh.setMatrixAt(i, this._m);
     });
     this.cloudMesh.instanceMatrix.needsUpdate = true;
