@@ -1,13 +1,11 @@
 // Gelaende in Kacheln: Low-Poly, Felder-Flickenteppich, Waelder, Windraeder.
 import * as THREE from 'three';
-import { fbm, hash2, lerp, rng } from './util.js';
+import { fbm, frozen, hash2, lerp, rng } from './util.js';
 import { aoShade, colored, mergeColored } from './style.js';
 
 export const CHUNK = 512;
 const RES = 32;
 const STEP = CHUNK / RES;
-const RADIUS = 5;
-const TREE_RADIUS = 3;
 
 const C = (hex) => new THREE.Color(hex);
 const glsl = (hex) => { const c = C(hex); return `vec3(${c.r.toFixed(4)}, ${c.g.toFixed(4)}, ${c.b.toFixed(4)})`; };
@@ -81,6 +79,7 @@ function houseGeometry() {
   walls.sill = null;
   return {
     walls: mergeColored([walls, ...sill.map((g) => g)]), roof: mergeColored(roofs), win: mergeColored(win),
+    low: mergeColored([colored(box(1, 1, 1, 0, 0.5, 0), aoShade(0, 0.8, 0.68, 0.96)), colored(gable, C(0xf4f4f4))]), // Fernstufe ohne Fensterrahmen
     tower: colored(new THREE.BoxGeometry(5, 26, 5).translate(0, 13, 0), aoShade(0, 14, 0.75, 1)),
     spire: colored(new THREE.ConeGeometry(3.9, 14, 4).rotateY(Math.PI / 4).translate(0, 33, 0), C(0xffffff)),
   };
@@ -90,17 +89,23 @@ export class Terrain {
   constructor(world) {
     this.world = world;
     this.chunks = new Map();
-    this.group = new THREE.Group();
+    this.group = frozen(new THREE.Group());
     world.scene.add(this.group);
+    const Q = (this.q = world.q);
     this.mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+    this.mat.defines = Q.lite ? { LITE: 1 } : {};
     // Felder im Shader: saubere Kanten, Saatreihen, Feldraine. aField = Anteil Feld am Boden.
     this.mat.onBeforeCompile = (sh) => {
       sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute float aField; attribute vec4 aTube; varying vec3 vWP; varying float vField; varying vec4 vTube;')
-        .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWP = (modelMatrix * vec4(transformed, 1.0)).xyz; vField = aField; vTube = aTube;');
+        .replace('#include <common>', '#include <common>\nattribute float aField; varying vec3 vWP; varying float vField;\n#ifdef TUBE\nattribute vec4 aTube; varying vec4 vTube;\n#endif')
+        .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWP = (modelMatrix * vec4(transformed, 1.0)).xyz; vField = aField;\n#ifdef TUBE\nvTube = aTube;\n#endif');
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', `#include <common>
-varying vec3 vWP; varying float vField; varying vec4 vTube; uniform sampler2D uLand; uniform vec2 uOrg; uniform float uKnown; float water = 0.0;
+varying vec3 vWP; varying float vField;
+#ifdef TUBE
+varying vec4 vTube;
+#endif
+uniform sampler2D uLand; uniform vec2 uOrg; uniform float uKnown; float water = 0.0;
 float th(vec2 p){ vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float tn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
   return mix(mix(th(i), th(i+vec2(1,0)), f.x), mix(th(i+vec2(0,1)), th(i+vec2(1,1)), f.x), f.y); }
@@ -123,11 +128,16 @@ vec3 fieldCol(vec2 p){
 vec3 soil(vec2 p, float v){
   float id = floor(v * 255.0 + 0.5), a = (id - 180.0) / 75.0 * 3.14159, y = -p.x * sin(a) + p.y * cos(a), h = th(vec2(id, 3.7)), w = fwidth(p.x) + fwidth(p.y);
   vec3 col = h < 0.3 ? ${glsl(0x8a6544)} : h < 0.6 ? ${glsl(0x755438)} : h < 0.85 ? ${glsl(0x97775a)} : ${glsl(0xa3825a)};
+#ifdef LITE
+  return col * (0.9 - 0.2 * (0.5 + 0.5 * sin(y * 5.2) - 0.5) * (1.0 - smoothstep(0.15, 0.6, w)));
+#endif
   float row = 0.5 + 0.5 * sin(y * 5.2), tram = 1.0 - smoothstep(0.25, 0.45, min(abs(mod(y, 18.0) - 8.0), abs(mod(y, 18.0) - 10.0)));
   return col * (1.0 - 0.2 * row * (1.0 - smoothstep(0.15, 0.6, w)) - 0.18 * tram * (1.0 - smoothstep(0.4, 1.6, w)));
 }`)
         .replace('#include <color_fragment>', `#include <color_fragment>
+#ifdef TUBE
 if ((abs(vTube.x) < 1.0 && vTube.y > -1.0 && vTube.y < 7.6) || (abs(vTube.z) < 1.0 && vTube.w > -1.0 && vTube.w < 7.6)) discard; // Tunnelroehre
+#endif
 { float fm = smoothstep(0.35, 0.65, vField);
   if (uKnown < 0.5) diffuseColor.rgb = mix(diffuseColor.rgb, fieldCol(vWP.xz), fm);
   else {
@@ -138,11 +148,17 @@ if ((abs(vTube.x) < 1.0 && vTube.y > -1.0 && vTube.y < 7.6) || (abs(vTube.z) < 1
     diffuseColor.rgb = mix(diffuseColor.rgb, mix(L.g > 0.9 ? ${glsl(0x7d9c4a)} : ${glsl(0x6f9a3e)}, ${glsl(0x43592c)}, wood), smoothstep(0.2, 0.35, L.g) * fm);
     diffuseColor.rgb = mix(diffuseColor.rgb, soil(vWP.xz, L.b), smoothstep(0.35, 0.6, L.b) * fm);
   }
+#ifdef LITE
+  float n = 0.27 + tn(vWP.xz / 11.0) * 0.46;
+#else
   float n = tn(vWP.xz / 38.0) * 0.55 + tn(vWP.xz / 8.0) * 0.3 + tn(vWP.xz / 1.3) * 0.15;
+#endif
   diffuseColor.rgb *= mix(vec3(0.84, 0.88, 0.9), vec3(1.14, 1.1, 1.0), n);
   diffuseColor.rgb = mix(diffuseColor.rgb, ${glsl(0x2f5a68)}, water); }`)
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-#ifdef USE_FOG
+#if defined(USE_FOG) && defined(LITE)
+totalEmissiveRadiance += fogColor * water * 0.3;
+#elif defined(USE_FOG)
 if (water > 0.0) { vec3 V = normalize(vFogW); float fr = 0.12 + 0.88 * pow(1.0 - clamp(-V.y, 0.0, 1.0), 4.0);
   totalEmissiveRadiance += hazeColor(vec3(V.x, abs(V.y) * 0.5 + 0.1 * (tn(vWP.xz * vec2(0.5, 1.3)) - 0.5), V.z)) * fr * water * 0.75; }
 #endif`);
@@ -152,7 +168,7 @@ if (water > 0.0) { vec3 V = normalize(vFogW); float fr = 0.12 + 0.88 * pow(1.0 -
     this.grassMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
     // Normale zeigt auf beiden Seiten nach oben
     this.grassMat.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', 'float faceDirection = 1.0; vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;'); };
-    this.hi = this.world.gfx !== 'niedrig';
+    this.hi = Q.hi;
     this.firGeo = [firGeometry(false), firGeometry(this.hi)];
     this.leafGeo = [leafGeometry(false), leafGeometry(this.hi)];
     this.bushGeo = bushGeometry(); this.tuftGeo = tuftGeometry();
@@ -207,17 +223,20 @@ if (water > 0.0) { vec3 V = normalize(vFogW); float fr = 0.12 + 0.88 * pow(1.0 -
     return (1 - forest) * (1 - rock) * (1 - bank);
   }
 
-  _build(cx, cz) {
+  // Generator: eine Kachel in Schritten von gut einer Millisekunde
+  * _build(cx, cz) {
     const x0 = cx * CHUNK, z0 = cz * CHUNK;
     const N = RES + 1, land = this.world.land, known = land.known?.(x0 + CHUNK / 2, z0 + CHUNK / 2) || false, map = known ? land.map(x0, z0, CHUNK) : null;
+    yield;
     const H = new Float32Array(N * N), W = new Float32Array(N * N);
-    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-      const g = this.ground(x0 + i * STEP, z0 + j * STEP);
-      H[j * N + i] = g.h; W[j * N + i] = g.w;
+    for (let j = 0; j < N; j++) {
+      for (let i = 0; i < N; i++) { const g = this.ground(x0 + i * STEP, z0 + j * STEP); H[j * N + i] = g.h; W[j * N + i] = g.w; }
+      if (j % 4 === 3) yield;
     }
     const pos = new Float32Array(RES * RES * 6 * 3), col = new Float32Array(RES * RES * 6 * 3), fld = new Float32Array(RES * RES * 6);
     const VC = new Float32Array(N * N * 3), VF = new Float32Array(N * N), tmp = new THREE.Color();
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      if (!i && j % 8 === 7) yield;
       const k = j * N + i, i0 = Math.max(0, i - 1), i1 = Math.min(RES, i + 1), j0 = Math.max(0, j - 1), j1 = Math.min(RES, j + 1);
       const gx = (H[j * N + i1] - H[j * N + i0]) / ((i1 - i0) * STEP), gz = (H[j1 * N + i] - H[j0 * N + i]) / ((j1 - j0) * STEP);
       VF[k] = this._colorAt(x0 + i * STEP, z0 + j * STEP, H[k], 1 / Math.hypot(1, gx, gz), W[k], tmp, known);
@@ -232,7 +251,7 @@ if (water > 0.0) { vec3 V = normalize(vFogW); float fr = 0.12 + 0.88 * pow(1.0 -
     };
     // Tunnel, die diese Kachel schneiden: je Dreieck bis zu zwei Roehren [Querlage/Breite, Hoehe ueber Fahrbahn]
     const net = this.world.network, tubes = net.roads.filter((r) => r.tunnel && r.y && r.bbox.maxX > x0 - 30 && r.bbox.minX < x0 + CHUNK + 30 && r.bbox.maxZ > z0 - 30 && r.bbox.minZ < z0 + CHUNK + 30);
-    const tube = new Float32Array(RES * RES * 6 * 4).fill(9);
+    const tube = tubes.length ? new Float32Array(RES * RES * 6 * 4).fill(9) : null;
     const cut = (o0) => {
       const mx = (pos[o0 * 3] + pos[o0 * 3 + 3] + pos[o0 * 3 + 6]) / 3, mz = (pos[o0 * 3 + 2] + pos[o0 * 3 + 5] + pos[o0 * 3 + 8]) / 3, best = new Map();
       net.forEachSeg(mx, mz, 32, (r, i) => {
@@ -249,6 +268,7 @@ if (water > 0.0) { vec3 V = normalize(vFogW); float fr = 0.12 + 0.88 * pow(1.0 -
     };
     const tri = (ia, ja, ib, jb, ic, jc) => { vert(ia, ja); vert(ib, jb); vert(ic, jc); if (tubes.length) cut(o - 3); };
     for (let j = 0; j < RES; j++) for (let i = 0; i < RES; i++) {
+      if (!i && j % (tube ? 2 : 16) === 1) yield;
       if ((i + j) & 1) {
         tri(i, j, i, j + 1, i + 1, j); tri(i + 1, j, i, j + 1, i + 1, j + 1);
       } else {
@@ -258,12 +278,14 @@ if (water > 0.0) { vec3 V = normalize(vFogW); float fr = 0.12 + 0.88 * pow(1.0 -
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    g.setAttribute('aTube', new THREE.BufferAttribute(tube, 4));
+    if (tube) g.setAttribute('aTube', new THREE.BufferAttribute(tube, 4));
     g.setAttribute('aField', new THREE.BufferAttribute(fld, 1));
-    g.computeVertexNormals();
+    if (this.q.shadow) g.computeVertexNormals(); // der Boden ist flach schattiert, nur die Schatten brauchen Normalen
     g.computeBoundingSphere();
+    yield;
     const mat = this.mat.clone(), org = new THREE.Vector2(x0, z0), tex = map?.tex || land.none;
     mat.onBeforeCompile = (sh) => { this.mat.onBeforeCompile(sh); sh.uniforms.uLand = { value: tex }; sh.uniforms.uOrg = { value: org }; sh.uniforms.uKnown = { value: known ? 1 : 0 }; };
+    mat.defines = { ...this.mat.defines, ...(tube ? { TUBE: 1 } : {}) };
     if (map) mat.addEventListener('dispose', () => tex.dispose());
     const mesh = new THREE.Mesh(g, mat), city = this.world.city;
     mesh.matrixAutoUpdate = false;
@@ -298,13 +320,16 @@ if (water > 0.0) { vec3 V = normalize(vFogW); float fr = 0.12 + 0.88 * pow(1.0 -
       const leaf = () => new THREE.Color().setHSL(0.2 + rand() * 0.09, 0.44, 0.29 + rand() * 0.09);
       const clear = (x, z, pad) => { let ok = !city.inBuilding(x, z); if (ok) net.forEachSeg(x, z, 14, (r, i) => { if (ok && !r.tunnel && net._proj(r, i, x, z).d2 < (r.hw + pad) ** 2) ok = false; }); return ok; };
       if (map) for (let tz = 0; tz < CHUNK; tz += 15) for (let tx = 0; tx < CHUNK; tx += 15) {
+        if (!tx && tz % 60 === 0) yield;
         const x = x0 + tx + rand() * 15, z = z0 + tz + rand() * 15, r = rand(), a = map.at(x, z);
         if (r < (a === 'wood' ? 0.85 : a === 'park' ? 0.33 : 0) && clear(x, z, 4)) addTree(x, z, leafs, 0.8 + rand() * 0.7, leaf(), 2);
       }
       for (let i = Math.floor(x0 / 64); i < (x0 + CHUNK) / 64; i++) for (let j = Math.floor(z0 / 64); j < (z0 + CHUNK) / 64; j++)
         for (const [x, z] of city.trees.get(i + ',' + j) || []) if (clear(x, z, 0.8)) addTree(x, z, leafs, 0.65 + rand() * 0.35, leaf(), 2);
     }
+    yield;
     if (!city) for (let tz = 0; tz < CHUNK; tz += TS) for (let tx = 0; tx < CHUNK; tx += TS) {
+      if (!tx && tz % (TS * 4) === 0) yield;
       const x = x0 + tx + rand() * TS, z = z0 + tz + rand() * TS;
       const a = map?.at(x, z), forest = known ? (a === 'wood' ? 0.6 : 0) : fbm(x / 900 + 31.7, z / 900 - 12.1, 4);
       const pr = known ? { wood: 0.85, park: 0.25, wohnen: 0.12, wiese: 0.012 }[a] ?? (a ? 0 : 0.03) : forest > 0.56 ? 0.85 : forest > 0.5 ? 0.25 : 0.03;
@@ -322,7 +347,10 @@ if (water > 0.0) { vec3 V = normalize(vFogW); float fr = 0.12 + 0.88 * pow(1.0 -
       const f = (A) => lerp(lerp(A[k], A[k + 1], a), lerp(A[k + N], A[k + N + 1], a), b);
       return [f(H), f(W)];
     };
+    yield;
     if (!city) for (let k = 0; k < 7000; k++) {
+      if (!this.hi && k % 40) continue; // Gras nur ab Stufe mittel
+      if (k % 1000 === 0) yield;
       const x = x0 + rand() * CHUNK, z = z0 + rand() * CHUNK, [h, w] = cell(x, z);
       if (w < 0.03 || w > 0.93 || h + this.world.base > 1900) continue;
       const bush = k % 40 === 0;
@@ -332,10 +360,11 @@ if (water > 0.0) { vec3 V = normalize(vFogW); float fr = 0.12 + 0.88 * pow(1.0 -
       (bush ? bushes : tufts).push([m4.clone(), new THREE.Color().setHSL(0.18 + rand() * 0.09, bush ? 0.5 : 0.46, bush ? 0.31 + rand() * 0.08 : 0.25 + rand() * 0.07)]);
     }
 
-    const houses = [];
+    const houses = [], homes = [];
     let church = null;
     // Haeuser nur in Wohngebieten der Karte, zwei Etagen
-    if (!city && map) for (let k = 0; k < 500 && houses.length < 45; k++) {
+    if (!city && map) for (let k = 0; k < 500 && houses.length < this.q.houses; k++) {
+      if (k % 100 === 99) yield;
       const x = x0 + rand() * CHUNK, z = z0 + rand() * CHUNK;
       if (map.at(x, z) !== 'wohnen' || houses.some((h) => (h.x - x) ** 2 + (h.z - z) ** 2 < 19 * 19)) continue;
       let ok = true; net.forEachSeg(x, z, 45, (r, i) => { if (ok && net._proj(r, i, x, z).d2 < (r.hw + 22) ** 2) ok = false; });
@@ -376,9 +405,10 @@ if (water > 0.0) { vec3 V = normalize(vFogW); float fr = 0.12 + 0.88 * pow(1.0 -
       grp.add(im);
       return im;
     };
+    yield;
     const trees = [];
     for (const [geo, list] of [[this.firGeo, firs], [this.leafGeo, leafs]]) {
-      const im = inst(geo[0], this.treeMat, list);
+      const im = inst(geo[0], this.treeMat, list); yield;
       if (im) { im.userData.lod = geo; trees.push(im); }
     }
     const near = [this.hi && inst(this.tuftGeo, this.grassMat, tufts, null, false), inst(this.bushGeo, this.treeMat, bushes)].filter(Boolean);
@@ -387,9 +417,9 @@ if (water > 0.0) { vec3 V = normalize(vFogW); float fr = 0.12 + 0.88 * pow(1.0 -
         q.setFromEuler(e.set(0, h.yaw, 0));
         return [new THREE.Matrix4().compose(p.set(h.x, h.y, h.z), q, sc.set(h.w, h.h, h.d))];
       });
-      inst(this.houseGeo.walls, this.houseMat, hm, () => WALLS[Math.floor(rand() * WALLS.length)]);
+      const w = inst(this.houseGeo.low, this.houseMat, hm, () => WALLS[Math.floor(rand() * WALLS.length)]); w.userData.lod = [this.houseGeo.low, this.houseGeo.walls]; homes.push(w);
       inst(this.houseGeo.roof, this.houseMat, hm, () => ROOFS[Math.floor(rand() * ROOFS.length)]);
-      inst(this.houseGeo.win, this.winMat, hm, () => tmp.setScalar(rand() < 0.75 ? 1 : 0.35), false);
+      const f = inst(this.houseGeo.win, this.winMat, hm, () => tmp.setScalar(rand() < 0.75 ? 1 : 0.35), false); f.userData.far = this.q.lite ? 1 : 2; homes.push(f);
     }
     if (church) {
       const t = new THREE.Group();
@@ -436,7 +466,7 @@ if (water > 0.0) { vec3 V = normalize(vFogW); float fr = 0.12 + 0.88 * pow(1.0 -
         grp.add(t);
       }
     }
-    return { grp, trees, near, rotors, mesh };
+    return { grp, trees, near, homes, rotors, mesh };
   }
 
   _remove(k) {
@@ -456,48 +486,60 @@ if (water > 0.0) { vec3 V = normalize(vFogW); float fr = 0.12 + 0.88 * pow(1.0 -
       if (cx > bb.maxX || cx + CHUNK < bb.minX || cz > bb.maxZ || cz + CHUNK < bb.minZ) continue;
       c.dirty = true;
     }
+    this.want = null;
+    const j = this.job?.w;
+    if (j && !(j.cx * CHUNK > bb.maxX || (j.cx + 1) * CHUNK < bb.minX || j.cz * CHUNK > bb.maxZ || (j.cz + 1) * CHUNK < bb.minZ)) j.again = true;
   }
 
-  // budget = Anzahl Kacheln, die in diesem Aufruf gebaut werden duerfen
-  update(px, pz, budget = 2) {
-    const ccx = Math.floor(px / CHUNK), ccz = Math.floor(pz / CHUNK);
-    const want = [];
-    for (let dz = -RADIUS; dz <= RADIUS; dz++) for (let dx = -RADIUS; dx <= RADIUS; dx++) {
-      const d = Math.hypot(dx, dz);
-      if (d > RADIUS + 0.5) continue;
-      const cx = ccx + dx, cz = ccz + dz;
-      const k = this.key(cx, cz);
-      const c = this.chunks.get(k);
-      if (!c || c.dirty) want.push({ cx, cz, k, d: d + (c ? 0.6 : 0) });
-    }
-    want.sort((a, b) => a.d - b.d);
-    let built = 0;
-    for (const w of want) {
-      if (built >= budget) break;
-      if (!this._elevReady(w.cx, w.cz)) continue;
-      const res = this._build(w.cx, w.cz);
-      this._remove(w.k);
-      res.cx = w.cx; res.cz = w.cz;
-      this.chunks.set(w.k, res);
-      this.group.add(res.grp);
-      this.rotors.push(...res.rotors);
-      built++;
-    }
-    // weit entfernte entfernen, Baeume nur nah anzeigen
+  // ms = Zeitbudget; Rueckgabe: noch offene Kacheln
+  update(px, pz, ms = 2) {
+    const t0 = performance.now(), ccx = Math.floor(px / CHUNK), ccz = Math.floor(pz / CHUNK), R = this.q.radius;
+    this.px = px; this.pz = pz;
+    if (ccx !== this.ccx || ccz !== this.ccz) { this.ccx = ccx; this.ccz = ccz; this.look = 0; this.want = null; }
+    do {
+      if (!this.job) {
+        if (!this.want) {
+          this.want = [];
+          for (let dz = -R; dz <= R; dz++) for (let dx = -R; dx <= R; dx++) {
+            const d = Math.hypot(dx, dz), cx = ccx + dx, cz = ccz + dz, k = this.key(cx, cz), c = this.chunks.get(k);
+            if (d <= R + 0.5 && (!c || c.dirty)) this.want.push({ cx, cz, k, d: d + (c ? 0.6 : 0) });
+          }
+          this.want.sort((a, b) => a.d - b.d); this.retry = t0 + 300;
+        }
+        const i = this.want.findIndex((w) => this._elevReady(w.cx, w.cz));
+        if (i < 0) { if (this.want.length && t0 > this.retry) this.want = null; break; }
+        const w = this.want.splice(i, 1)[0], old = this.chunks.get(w.k);
+        if (old) old.dirty = false; // wird es waehrend des Baus erneut ungueltig, folgt ein weiterer Bau
+        this.job = { w, run: this._build(w.cx, w.cz) };
+      }
+      const n = this.job.run.next();
+      if (n.done) {
+        const { w } = this.job, res = n.value;
+        this.job = null; this._remove(w.k);
+        res.cx = w.cx; res.cz = w.cz; res.dirty = w.again;
+        this.chunks.set(w.k, res); this.group.add(res.grp); this.rotors.push(...res.rotors);
+        this.look = 0; if (w.again) this.want = null;
+      }
+    } while (performance.now() - t0 < ms);
+    if (!((this.look = (this.look || 0) - 1) > 0)) { this.look = 15; this._lod(px, pz, ccx, ccz); }
+    return (this.want?.length || 0) + (this.job ? 1 : 0);
+  }
+
+  // weit entfernte Kacheln entfernen, Baeume nur nah anzeigen, Detailstufen
+  _lod(px, pz, ccx, ccz) {
+    const { radius, trees } = this.q, T = Math.max(1, trees * (this.world.near ?? 1)) + 0.5;
     for (const [k, c] of this.chunks) {
       const d = Math.hypot(c.cx - ccx, c.cz - ccz);
-      if (d > RADIUS + 2) this._remove(k);
-      else {
-        // Detailstufe: nahe Kacheln bekommen feine Baeume, Gras und Buesche
-        const close = Math.abs(c.cx + 0.5 - px / CHUNK) < 1.1 && Math.abs(c.cz + 0.5 - pz / CHUNK) < 1.1;
-        for (const t of c.trees) { t.visible = d <= TREE_RADIUS + 0.5; t.geometry = t.userData.lod[close ? 1 : 0]; t.castShadow = close; }
-        for (const t of c.near) t.visible = close;
-      }
+      if (d > radius + 2) { this._remove(k); continue; }
+      c.grp.visible = d <= radius + 0.5;
+      const e = Math.max(Math.abs(c.cx + 0.5 - px / CHUNK), Math.abs(c.cz + 0.5 - pz / CHUNK)), close = e < 1.1;
+      for (const t of c.trees) { t.visible = d <= T; t.geometry = t.userData.lod[close ? 1 : 0]; t.castShadow = close; }
+      for (const t of c.near) t.visible = close;
+      for (const t of c.homes) if (t.userData.lod) t.geometry = t.userData.lod[e < 0.8 ? 1 : 0]; else t.visible = e < t.userData.far + 0.1;
     }
-    return want.length - built;
   }
 
   animate(dt) {
-    for (const r of this.rotors) r.rotation.z += dt * r.userData.speed;
+    for (const r of this.rotors) { r.rotation.z += dt * r.userData.speed; if (Math.hypot(r.matrixWorld.elements[12] - this.px, r.matrixWorld.elements[14] - this.pz) < 2000) THREE.Object3D.prototype.updateMatrixWorld.call(r, true); }
   }
 }

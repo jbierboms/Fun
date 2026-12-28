@@ -52,7 +52,7 @@ export class Bike {
   }
 
   _ground(x, z, y) {
-    if (this.world.city) {
+    if (this.world.streets) {
       const c = this.world.network.blend(x, z, y, null, this.surf?.road);
       if (c && c.out <= 0.15) return { h: c.h, surf: c };
       const g = this.world.terrain.ground(x, z).h;
@@ -194,7 +194,7 @@ export class Bike {
 
     // Steigung in Fahrtrichtung
     let grade;
-    if (this.world.city) {
+    if (this.world.streets) {
       const e = 1.2, f = this._ground(nx + fx * e, nz + fz * e, py + 0.3).h, b = this._ground(nx - fx * e, nz - fz * e, py + 0.3).h;
       grade = clamp((f - b) / (2 * e), -0.5, 0.5);
     } else if (g.surf) {

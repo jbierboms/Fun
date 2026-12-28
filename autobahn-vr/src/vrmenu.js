@@ -27,7 +27,7 @@ export class VrMenu {
   open(parent, camera, page) {
     this.page = page; this.sel = 0; this.isOpen = true; this.parent = parent;
     const f = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion); f.y = 0; f.normalize();
-    this.group.position.copy(camera.position).addScaledVector(f, 1.35); this.group.position.y -= 0.08;
+    this.group.position.copy(camera.position).addScaledVector(f, this.flat ? 1.5 : 1.35); this.group.position.y -= 0.08;
     this.group.rotation.set(0, Math.atan2(-f.x, -f.z), 0);
     parent.add(this.group);
     this.input.menuEdges(); // gehaltene Tasten nicht sofort auswerten
@@ -72,7 +72,7 @@ export class VrMenu {
       }
     });
     x.textAlign = 'center'; x.fillStyle = this.note ? '#ff9a70' : '#8d88b4'; x.font = `500 28px ${FONT}`;
-    x.fillText(fit(this.note || 'Zeigen + Trigger  ·  oder Stick + A', W - 100), W / 2, H - FOOT / 2);
+    x.fillText(fit(this.note || this.flat ? 'Stick oder Pfeile  ·  A oder Enter = wählen  ·  B = zurück' : 'Zeigen + Trigger  ·  oder Stick + A', W - 100), W / 2, H - FOOT / 2);
     this.mesh.material.map.needsUpdate = true;
   }
 
@@ -114,6 +114,7 @@ export class VrMenu {
         if (e.trig[hover.hand]) { this.sel = i; if (K) this.col = q; this._act(this.items[i].step ? (hover.h.uv.x * W < (478 + W - 66) / 2 ? -1 : 1) : 0); return; }
       }
     }
+    if (e.back) { const b = this.items.find((i) => i.label === 'Zurück' || i.label === 'Weiterfahren' || i.label === 'Andere Suche'); if (b) { b.run(); return; } }
     if (e.y) { this.sel = (this.sel + e.y + this.items.length) % this.items.length; this.draw(); }
     if (e.x) this._act(e.x);
     else if (e.ok) this._act(0);

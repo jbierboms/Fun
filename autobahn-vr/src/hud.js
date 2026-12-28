@@ -15,8 +15,8 @@ function canvasPlane(w, h, cw, ch, opts = {}) {
 }
 
 export class Hud {
-  constructor(bikeModel, rig, camera, spec, { night = false } = {}) {
-    this.instruments = new Instruments(bikeModel, spec, { night });
+  constructor(bikeModel, rig, camera, spec, { night = false, size, lite } = {}) {
+    this.instruments = new Instruments(bikeModel, spec, { night, size, lite });
     this.lastEl = 0;
     // Meldungen (horizontstabil vor dem Fahrer)
     this.board = canvasPlane(3.2, 0.8, 1024, 256, { depthTest: false, depthWrite: false });
@@ -74,7 +74,7 @@ void main(){ float r = length(vUv - 0.5) * 2.0; float inner = mix(1.3, 0.45, uS)
     this.instruments.update(dt, s);
     if (now - this.lastEl < 90) return;
     this.lastEl = now;
-    if (this.el) {
+    if (this.el && !s.xr) {
       this.el.innerHTML = `<div class="spd">${Math.round(s.kmh)}<small> km/h</small></div>` +
         `<div class="sub">Schräglage ${Math.round(Math.abs(s.lean || 0) * 57.3)}° · Gang ${s.gear}${s.road ? ' · ' + s.road : ''}${s.offroad ? ' · Gelände' : ''}</div>` +
         (s.raceTime != null ? `<div class="race">${formatTime(s.raceTime)} <small>${s.cp || ''}</small></div>` : '');
