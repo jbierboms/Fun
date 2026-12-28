@@ -177,18 +177,35 @@ export class Traffic {
     }
   }
 
-  _next(car) {
+  // Folgestrasse auf der Autobahn; je Auto und Strasse nur einmal gesucht
+  _ahead(car) {
     const r = car.road;
+    if (car.from === r) return car.to;
+    car.from = r;
     const end = r.nodes[r.nodes.length - 1];
     const occ = this.world.network.nodeOcc.get(end) || [];
     const opts = occ.filter((o) => o.road !== r && o.road.oneway && o.road.kind !== 'street' && o.road.y && o.k < o.road.nodes.length - 1);
-    if (!opts.length) return false;
-    let pick = opts.find((o) => o.road.kind === r.kind && o.road.ref === r.ref) || opts.find((o) => o.road.kind !== 'link') || opts[0];
+    if (!opts.length) return (car.to = null);
+    return (car.to = opts.find((o) => o.road.kind === r.kind && o.road.ref === r.ref) || opts.find((o) => o.road.kind !== 'link') || opts[0]);
+  }
+
+  _next(car) {
+    const r = car.road, pick = this._ahead(car);
+    if (!pick) return false;
     car.s = pick.road.s[pick.road.origDense[pick.k]] + (car.s - r.length);
     car.road = pick.road;
     car.i = pick.road.origDense[pick.k];
-    car.lane = Math.min(car.lane, pick.road.lanes - 1);
+    car.lane = clamp(pick.road.lanes - r.lanes + car.lane, 0, pick.road.lanes - 1); // Spuren von links gezaehlt: rechts kommen und gehen sie
+    car.keep = true;
     return true;
+  }
+
+  // Rechte Spur endet: rechtzeitig nach links, sobald dort Platz ist
+  _merge(c) {
+    const left = c.road.length - c.s, n = left < 420 && this._ahead(c);
+    if (!n || c.road.lanes - 1 - c.lane < n.road.lanes || c.road.kind === 'link') return;
+    if (left > 110 && this.cars.some((o) => o !== c && o.road === c.road && o.lane === c.lane + 1 && Math.abs(o.s - c.s) < o.half + c.half + 9)) return;
+    c.lane++; c.keep = true;
   }
 
   update(dt, bike) {
@@ -206,30 +223,42 @@ export class Traffic {
       const city = !!this.world.city;
       let limit = city ? this._cityLimit(c, bike, dt) : c.desired;
       if (!city) for (const o of this.cars) {
-        if (o === c || o.road !== c.road || o.lane !== c.lane) continue;
-        const gap = o.s - c.s - o.half - c.half;
+        if (o === c) continue;
+        const nx = o.road !== c.road && c.to && o.road === c.to.road; // auch ueber die Naht zum naechsten Abschnitt hinweg
+        if (nx ? o.road.lanes - o.lane !== c.road.lanes - c.lane : o.road !== c.road || o.lane !== c.lane) continue;
+        const gap = o.s - c.s - o.half - c.half + (nx ? c.road.length : 0);
         if (gap > 0 && gap < 45) limit = Math.min(limit, o.speed * clamp(gap / 30, 0.3, 1));
       }
       // Spieler vor dem Auto?
       if (!city && bike.surf && bike.surf.road === c.road) {
         const ps = c.road.s[bike.surf.i];
-        const laneOff = c.road.laneOffset(c.lane);
+        const laneOff = c.road.laneOffset(c.lane, bike.surf.i, bike.surf.t);
         const gap = ps - c.s - c.half - 1.2;
         if (Math.abs(bike.surf.lat - laneOff) < 2.2 && gap > 0 && gap < 50) limit = Math.min(limit, bike.speed * clamp(gap / 30, 0.2, 1));
       }
       c.speed += clamp(limit - c.speed, -6 * dt, 2.5 * dt);
       c.s += c.speed * dt;
+      if (!city) this._merge(c);
       let ok = true;
       while (c.s > c.road.length) { if (!(city ? this._advanceCity(c) : this._next(c))) { ok = false; break; } }
       const r = c.road, d = c.dir < 0 ? -1 : 1, along0 = d > 0 ? c.s : r.length - c.s;
       while (c.i < r.n - 2 && r.s[c.i + 1] < along0) c.i++;
       while (c.i > 0 && r.s[c.i] > along0) c.i--;
       const t = clamp((along0 - r.s[c.i]) / (r.s[c.i + 1] - r.s[c.i] || 1), 0, 1);
-      const p = net.pointAt(r, c.i, t, d * r.laneOffset(c.lane));
+      const p = net.pointAt(r, c.i, t, d * r.laneOffset(c.lane, c.i, t));
+      const ox = c.x, oz = c.z, oy = c.yaw;
       c.x = p.x; c.y = p.y; c.z = p.z; c.yaw = Math.atan2(-p.tx * d, -p.tz * d); c.grade = damp(c.grade ?? d * net.gradeAt(r, c.i, t), d * net.gradeAt(r, c.i, t), 12, dt);
       if (city) {
         const k = Math.exp(-dt * (0.6 + c.speed * 0.28)); c.bx *= k; c.bz *= k; c.byaw *= k;
         c.x += c.bx; c.z += c.bz; c.yaw += c.byaw;
+      }
+      else { // Spurwechsel und Nahtstellen: seitlicher Versatz wird mit hoechstens 1,3 m/s abgebaut
+        const rx = Math.cos(c.yaw), rz = -Math.sin(c.yaw);
+        if (c.keep && c.seen) { c.off = (ox - c.x) * rx + (oz - c.z) * rz; if (Math.abs(c.off) > 9) c.off = 0; }
+        c.keep = false; c.seen = true;
+        const o = c.off || 0, v = clamp(o * 0.9, -1.3, 1.3), w = (c.vl = damp(c.vl || 0, v, 3, dt));
+        c.off = Math.abs(o) < 0.01 && Math.abs(w) < 0.01 ? 0 : o - w * dt;
+        c.x += rx * c.off; c.z += rz * c.off; c.yaw += Math.atan2(w, Math.max(8, c.speed));
       }
       const dx = c.x - bike.pos.x, dz = c.z - bike.pos.z;
       if (!ok || dx * dx + dz * dz > (city ? 620 : 2400) ** 2) { this.cars.splice(k, 1); continue; }

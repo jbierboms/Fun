@@ -1,6 +1,7 @@
 // Motorrad: Modell + Arcade-Fahrphysik.
 import * as THREE from 'three';
 import { clamp, damp, lerp, wrapAngle, segProject } from './util.js';
+import { hwAt } from './lanes.js';
 import { barSteer, gripLat, lateral, leanFor, nextSteerMode, riderControl, stepLean, WB } from './dynamics.js';
 import { SPECS } from './specs.js';
 import { coast, Gearbox } from './gearbox.js';
@@ -183,11 +184,11 @@ export class Bike {
         const p = segProject(nx, nz, r.x[i], r.z[i], r.x[i + 1], r.z[i + 1]);
         if (!best || p.d2 < best.d2) best = { ...p, i };
       }
-      if (best && Math.abs(best.lat) > r.hw - 0.2) {
+      if (best && Math.abs(best.lat) > hwAt(r, best.i, best.t) - 0.2) {
         const side = best.lat > 0 ? r.guardR : r.guardL;
         const gi = best.t > 0.5 ? best.i + 1 : best.i;
         if (side[gi]) {
-          const pt = net.pointAt(r, best.i, best.t, Math.sign(best.lat) * (r.hw - 0.4));
+          const pt = net.pointAt(r, best.i, best.t, Math.sign(best.lat) * (hwAt(r, best.i, best.t) - 0.4));
           nx = pt.x; nz = pt.z;
           let ry = Math.atan2(-pt.tx, -pt.tz);
           if (Math.abs(wrapAngle(ry - this.yaw)) > Math.PI / 2) ry = wrapAngle(ry + Math.PI);

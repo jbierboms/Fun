@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { clamp, segProject, lerp, frozen } from './util.js';
 import { solveHeights } from './grade.js';
+import { alignRoads, trimRoads, hwAt, laneLat } from './lanes.js';
 
 const STEP = 6, STEP_CITY = 5; // Meter zwischen Stuetzpunkten
 const CELL = 32;
@@ -46,15 +47,16 @@ float lineMask = 0.0, lampPool = 0.0;
   float kind = vRoad.w;
   float u = vRUV.x, v = vRUV.y;
   if (kind < 1.5) {
-    float lanes = floor(vRoad.x + 0.5), lm = vRoad.y;
+    float lanes = vRoad.x, lm = vRoad.y, side = abs(vRoad.z); // lanes gebrochen: Spur laeuft gerade aus; side 1/3: rechte/linke Randlinie offen
     float aa = fwidth(u) * 0.8 + 0.002;
     float av = fwidth(v) * 0.8 + 0.002;
     float rEdge = lm + lanes * ${LANE.toFixed(1)};
-    lineMask = max(lineMask, 1.0 - smoothstep(0.15 - aa, 0.15 + aa, abs(u - (lm - 0.15))));
-    lineMask = max(lineMask, 1.0 - smoothstep(0.15 - aa, 0.15 + aa, abs(u - (rEdge + 0.15))));
+    float block = smoothstep(-av, av, 6.0 - mod(v, 12.0)) * smoothstep(-av, av, mod(v, 12.0)); // Blockmarkierung an Ein- und Ausfahrten
+    lineMask = max(lineMask, (side > 2.5 ? block : 1.0) * (1.0 - smoothstep(0.15 - aa, 0.15 + aa, abs(u - (lm - 0.15)))));
+    lineMask = max(lineMask, (side < 1.5 ? block : 1.0) * (1.0 - smoothstep(0.15 - aa, 0.15 + aa, abs(u - (rEdge + 0.15)))));
     float dash = smoothstep(-av, av, 6.0 - mod(v, 18.0)) * smoothstep(-av, av, mod(v, 18.0));
     for (int k = 1; k < 8; k++) {
-      if (float(k) >= lanes) break;
+      if (float(k) > lanes - 0.4) break;
       float uc = lm + float(k) * ${LANE.toFixed(1)};
       float d = abs(u - uc);
       bool center = kind > 0.5 && abs(float(k) - lanes * 0.5) < 0.1;
@@ -330,9 +332,8 @@ export class Road {
   }
 
   // Lateraler Versatz (rechts +) einer Fahrspur-Mitte. lane 0 = ganz rechts.
-  laneOffset(lane) {
-    const fromLeft = this.lm + (this.lanes - 1 - lane + 0.5) * this.laneW;
-    return fromLeft - this.hw;
+  laneOffset(lane, i = 0, t = 0) {
+    return laneLat(this, i, t, lane);
   }
   get displayRef() { return (this.kind === 'street' ? this.name || this.ref : this.ref || this.name) || ''; }
   get lanesPerDir() { return this.oneway ? this.lanes : Math.max(1, this.lanes >> 1); }
@@ -395,7 +396,7 @@ export class RoadNetwork {
     this.forEachSeg(x, z, 14, (road, i) => {
       if (!road.y) return;
       const p = this._proj(road, i, x, z);
-      if (p.d2 > (road.ew + margin) ** 2) return;
+      if (p.d2 > (hwAt(road, i, p.t) + road.walk + margin) ** 2) return;
       const over = Math.max(0, p.d2 - p.lat * p.lat); // Ueberstand ueber das Segmentende
       let c = null;
       for (const q of cand) if (q.road === road) { c = q; break; }
@@ -446,12 +447,12 @@ export class RoadNetwork {
     let top = -Infinity;
     for (const c of cand) {
       const r = c.road, { i, t } = c, n = r.n;
-      c.d = Math.sqrt(c.d2);
+      c.d = Math.sqrt(c.d2); c.w = hwAt(r, i, t);
       c.h = lerp(r.y[i], r.y[i + 1], t);
       // hinter dem Ende mit der Steigung weiterrechnen, sonst gaebe es an jeder Way-Grenze eine Delle
       if (i === 0 && t <= 0) c.h += this.gradeAt(r, 0, 0) * ((x - r.x[0]) * r.tx[0] + (z - r.z[0]) * r.tz[0]);
       else if (i === n - 2 && t >= 1) c.h += this.gradeAt(r, i, 1) * ((x - r.x[n - 1]) * r.tx[n - 1] + (z - r.z[n - 1]) * r.tz[n - 1]);
-      if (c.d < r.ew) top = Math.max(top, c.h);
+      if (c.d < c.w + r.walk) top = Math.max(top, c.h);
     }
     if (y == null) y = top > -Infinity ? top : cand[0].h;
     let best = null, bs = Infinity, out = Infinity, any = false;
@@ -472,7 +473,7 @@ export class RoadNetwork {
     for (const c of cand) if (c.k > 0) {
       const r = c.road;
       if (r.kind === 'street') { mix = Math.max(mix, c.k * (1 - c.d2 / (r.hw + BLEND) ** 2)); continue; }
-      const end = (c.i === 0 && c.t <= 0) || (c.i === r.n - 2 && c.t >= 1), sc = c.d / r.hw - (r === prefer && !end ? 0.35 : 0);
+      const end = (c.i === 0 && c.t <= 0) || (c.i === r.n - 2 && c.t >= 1), sc = c.d / c.w - (r === prefer && !end ? 0.35 : 0);
       if (sc < os) { os = sc; own = c; }
     }
     mix = smooth(0, 0.5, mix);
@@ -493,8 +494,8 @@ export class RoadNetwork {
       h = h == null ? sh / sw : lerp(h, sh / sw, s);
     }
     for (const c of cand) if (c.k > 0) {
-      const r = c.road, sc = c.d / r.hw - (r === prefer ? 0.35 : 0);
-      out = Math.min(out, c.d - r.ew);
+      const r = c.road, sc = c.d / c.w - (r === prefer ? 0.35 : 0);
+      out = Math.min(out, c.d - c.w - r.walk);
       if (sc < bs) { bs = sc; best = c; }
     }
     return { road: best.road, i: best.i, t: best.t, lat: best.lat, d: best.d, h, out };
@@ -562,13 +563,13 @@ export class RoadNetwork {
       const g = side < 0 ? road.guardL : road.guardR;
       for (let i = 0; i < n; i++) {
         const rx = -road.tz[i], rz = road.tx[i];
-        const off = road.ew + 0.45;
+        const off = hwAt(road, i) + road.walk + 0.45;
         const qx = road.x[i] + rx * off * side, qz = road.z[i] + rz * off * side;
         let gap = false;
         this.forEachSeg(qx, qz, 14, (o, j) => {
           if (gap || o === road || !o.y) return;
           const p = this._proj(o, j, qx, qz);
-          if (p.d2 > (o.hw + 1.2) ** 2) return;
+          if (p.d2 > (hwAt(o, j, p.t) + (o.hwA && road.hwA ? 2 : 1.2)) ** 2) return;
           const h = lerp(o.y[j], o.y[j + 1], p.t);
           if (Math.abs(h - road.y[i]) < 3.5) gap = true;
         });
@@ -630,11 +631,15 @@ export class RoadNetwork {
       }
     }
     if (!fresh.length) return null;
+    alignRoads(this, fresh);
     for (const r of fresh) this._index(r);
     yield;
     yield * solveHeights(this, fresh);
     yield;
+    yield * trimRoads(this, fresh);
+    yield;
     for (const r of fresh) { if (r.bridge) yield; this._computeGuards(r); }
+    if (batch) { yield; this._openRails(fresh); }
     { // kleine Gruppen: kurze Bauschritte, und was hinter einem liegt, wird nicht gezeichnet
       const groups = new Map(), G = town ? 260 : 700;
       for (const r of fresh) { const m = r.n >> 1, k = Math.floor(r.x[m] / G) + ',' + Math.floor(r.z[m] / G); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
@@ -677,18 +682,19 @@ export class RoadNetwork {
       const base = pos.length / 3;
       const per = r.bridge ? 8 : 6;
       if (!street) for (let i = 0; i < n; i++) {
+        const hw = hwAt(r, i), cl = r.cut ? r.cut[0][i] : -hw, cr = r.cut ? r.cut[1][i] : hw; // sichtbarer Rand
         const x = r.x[i], z = r.z[i], y = r.y[i], s = r.s[i];
         const rx = -r.tz[i], rz = r.tx[i];
-        const lx = x - rx * hw, lz = z - rz * hw, Rx = x + rx * hw, Rz = z + rz * hw;
+        const lx = x + rx * cl, lz = z + rz * cl, Rx = x + rx * cr, Rz = z + rz * cr, dl = cl > -hw ? 0.03 : 0, dr = cr < hw ? 0.03 : 0;
         // 0,1: Oberflaeche
-        const i0 = race ? kerb[0][i] : r.lanes, i2 = race ? kerb[1][i] : r.tunnel ? -1 : r.rm;
-        v3(pos, lx, top(lx, lz, y), lz); uv.push(0, s); info.push(i0, r.lm, i2, kindSurf);
-        v3(pos, Rx, top(Rx, Rz, y), Rz); uv.push(r.width, s); info.push(i0, r.lm, i2, kindSurf);
+        const i0 = race ? kerb[0][i] : r.laneA ? r.laneA[i] : r.lanes, i2 = race ? kerb[1][i] : (r.tunnel ? -1 : 1) * (r.line ? 2 + r.line[1][i] - r.line[0][i] : 2);
+        v3(pos, lx, top(lx, lz, y) - dl, lz); uv.push(cl + hw, s); info.push(i0, r.lm, i2, kindSurf);
+        v3(pos, Rx, top(Rx, Rz, y) - dr, Rz); uv.push(cr + hw, s); info.push(i0, r.lm, i2, kindSurf);
         // 2,3: linke Seite (unten aussen, oben)
         v3(pos, x - rx * (hw + so), y - D, z - rz * (hw + so)); uv.push(0, s); info.push(0, 0, 0, 2);
-        v3(pos, lx, y, lz); uv.push(D, s); info.push(0, 0, 0, 2);
+        v3(pos, lx, y - dl, lz); uv.push(D, s); info.push(0, 0, 0, 2);
         // 4,5: rechte Seite (oben, unten aussen)
-        v3(pos, Rx, y, Rz); uv.push(0, s); info.push(0, 0, 0, 2);
+        v3(pos, Rx, y - dr, Rz); uv.push(0, s); info.push(0, 0, 0, 2);
         v3(pos, x + rx * (hw + so), y - D, z + rz * (hw + so)); uv.push(D, s); info.push(0, 0, 0, 2);
         if (r.bridge) {
           // 6,7: Unterseite (rechts unten, links unten)
@@ -745,9 +751,12 @@ export class RoadNetwork {
         for (let i = 0; i < n; i++) {
           if (!g[i]) { prev = -1; continue; }
           const rx = -r.tz[i], rz = r.tx[i];
-          const off = (r.ew + (street ? 0.05 : 0.45)) * side;
-          const px = r.x[i] + rx * off, pz = r.z[i] + rz * off, y = r.y[i];
+          const off = (hwAt(r, i) + r.walk + (street ? 0.05 : 0.45)) * side;
+          // freie Enden laufen in den Boden (Absenkung), auf Bruecken nicht
+          const open = (q) => q >= 0 && q < n && !g[q], y = r.y[i] - (r.bridge ? 0 : open(i - 1) || open(i + 1) ? 0.85 : open(i - 2) || open(i + 2) ? 0.3 : 0);
+          const px = r.x[i] + rx * off, pz = r.z[i] + rz * off;
           const b = railPos.length / 3;
+          if (r.hwA) (r.rails ||= []).push(side, i, b, postPos.length / 3);
           // W-Profil
           for (const [h, d] of RAIL) v3(railPos, px - rx * side * d, y + h, pz - rz * side * d);
           if (prev >= 0) for (let q = 0; q < RAIL.length - 1; q++) railIdx.push(prev + q, b + q, prev + q + 1, b + q, b + q + 1, prev + q + 1);
@@ -771,7 +780,8 @@ export class RoadNetwork {
           lastK = k;
           const rx = -r.tz[i], rz = r.tx[i];
           for (const side of [1, -1]) {
-            const off = (hw + 1.15) * side;
+            const off = (hwAt(r, i) + 1.15) * side;
+            if (r.hwA && this._covered(r, r.x[i] + rx * off, r.z[i] + rz * off, r.y[i], 0.5)) continue;
             posts.push({ x: r.x[i] + rx * off, y: r.y[i], z: r.z[i] + rz * off, yaw: Math.atan2(r.tx[i], r.tz[i]), right: side > 0 });
           }
         }
@@ -822,14 +832,15 @@ export class RoadNetwork {
         m.receiveShadow = mat !== mats.tunnelLight; m.castShadow = m.receiveShadow;
         this._part(m, mat === mats.rail || mat === mats.post);
       }
+      return g.attributes.position;
     };
     yield;
     if (idx.length) mk(pos, idx, mats.road, [['aUV', uv, 2], ['aRoad', info, 4]]);
     yield;
     if (tunnelIdx.length) mk(tunnelPos, tunnelIdx, mats.tunnel);
     if (lightIdx.length) mk(lightPos, lightIdx, mats.tunnelLight);
-    if (railIdx.length) mk(railPos, railIdx, mats.rail);
-    if (postIdx.length) mk(postPos, postIdx, mats.post);
+    const rg = railIdx.length && mk(railPos, railIdx, mats.rail), pg = postIdx.length && mk(postPos, postIdx, mats.post);
+    for (const r of roads) if (r.rails) r.railGeo = [rg, pg];
     if (posts.length) {
       const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), one = new THREE.Vector3(1, 1, 1), pp = new THREE.Vector3();
       const pm = new THREE.InstancedMesh(postGeometry(), mats.postWhite, posts.length);
@@ -856,6 +867,34 @@ export class RoadNetwork {
       });
       im.computeBoundingSphere(); im.castShadow = im.receiveShadow = true;
       this.group.add(im);
+    }
+  }
+
+  // liegt (x,z) auf einer anderen Fahrbahn gleicher Hoehe?
+  _covered(r, x, z, y, pad) {
+    let hit = false;
+    this.forEachSeg(x, z, 14, (o, j) => {
+      if (hit || o === r || !o.y) return;
+      const p = this._proj(o, j, x, z);
+      hit = p.d2 < (hwAt(o, j, p.t) + pad) ** 2 && Math.abs(lerp(o.y[j], o.y[j + 1], p.t) - y) < 3.5;
+    });
+    return hit;
+  }
+
+  // Nachgeladene Strassen: Leitplanken aelterer Kacheln, die jetzt im Weg stehen, im Boden versenken
+  _openRails(fresh) {
+    const old = new Set();
+    for (const r of fresh) for (let i = 0; i < r.n; i += 2) this.forEachSeg(r.x[i], r.z[i], 16, (o) => { if (o.railGeo && o.batch !== r.batch) old.add(o); });
+    for (const o of old) {
+      const [rg, pg] = o.railGeo, L = [o.guardL.slice(), o.guardR.slice()]; this._computeGuards(o);
+      for (let k = 0; k < o.rails.length; k += 4) {
+        const [side, i, b, p] = o.rails.slice(k, k + 4), a = side < 0 ? 0 : 1, now = side < 0 ? o.guardL : o.guardR;
+        if (!L[a][i] || now[i]) continue;
+        for (let q = 0; q < RAIL.length; q++) rg.setY(b + q, rg.getY(b + q) - 3);
+        for (let q = 0; q < 4; q++) pg.setY(p + q, pg.getY(p + q) - 3);
+        rg.needsUpdate = pg.needsUpdate = true;
+      }
+      for (let i = 0; i < o.n; i++) { o.guardL[i] &= L[0][i]; o.guardR[i] &= L[1][i]; }
     }
   }
 
@@ -993,7 +1032,7 @@ export class RoadNetwork {
     const dest = (t.destination || t['destination:street'] || '').split(';').map((x) => x.trim()).filter(Boolean).slice(0, 3);
     const ref = (t['destination:ref'] || '').split(';')[0];
     const rx = -m.tz[i], rz = m.tx[i];
-    const off = m.hw + 3;
+    const off = hwAt(m, i) + 3;
     signs.push({ x: m.x[i] + rx * off, y: m.y[i], z: m.z[i] + rz * off, yaw: Math.atan2(-m.tx[i], -m.tz[i]), lines: dest.length ? dest : ['Ausfahrt'], ref });
     this.signCount++;
   }

@@ -866,7 +866,7 @@ function spawnNear(world, x, z, bike, street = '') {
   const r = nr.road;
   const i = Math.min(nr.i, r.n - 2);
   const lane = r.oneway ? 0 : 0;
-  const p = world.network.pointAt(r, i, nr.t, r.oneway ? r.laneOffset(lane) : r.hw * 0.4);
+  const p = world.network.pointAt(r, i, nr.t, r.oneway ? r.laneOffset(lane, i, nr.t) : r.hw * 0.4);
   bike.placeAt(p.x, p.y, p.z, Math.atan2(-p.tx, -p.tz));
   return true;
 }
@@ -877,7 +877,7 @@ function respawnFree(world, bike) {
   const r = nr.road;
   // Fahrtrichtung beibehalten, wenn Zweirichtungsstrasse
   const i = Math.min(nr.i, r.n - 2), f = bike.forward, back = !r.oneway && f.x * r.tx[i] + f.z * r.tz[i] < 0;
-  const p = world.network.pointAt(r, i, nr.t, r.oneway ? r.laneOffset(0) : r.hw * (back ? -0.4 : 0.4));
+  const p = world.network.pointAt(r, i, nr.t, r.oneway ? r.laneOffset(0, i, nr.t) : r.hw * (back ? -0.4 : 0.4));
   const yaw = Math.atan2(-p.tx, -p.tz) + (back ? Math.PI : 0);
   bike.placeAt(p.x, p.y, p.z, yaw);
 }

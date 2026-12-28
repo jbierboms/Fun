@@ -78,9 +78,9 @@
 </style>
 <script>
 // VERSION bei jeder Veroeffentlichung erhoehen: sonst mischt der Browser-Cache bis zu 10 Minuten alte und neue Module.
-const VERSION = '2026-12-28b';
+const VERSION = '2026-12-28c';
 const imports = {"three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"};
-for (const f of 'audio background bike bikemodels circuits city dash dynamics elevation engine-dsp gearbox grade hud input land main merge mock nav osm quality race roads scenery signs sky specs speedfx style terrain tracks traffic util vrmenu worker'.split(' ')) imports[`./src/${f}.js`] = `./src/${f}.js?v=${VERSION}`;
+for (const f of 'audio background bike bikemodels circuits city dash dynamics elevation engine-dsp gearbox grade hud input land lanes main merge mock nav osm quality race roads scenery signs sky specs speedfx style terrain tracks traffic util vrmenu worker'.split(' ')) imports[`./src/${f}.js`] = `./src/${f}.js?v=${VERSION}`;
 document.head.append(Object.assign(document.createElement('script'), { type: 'importmap', textContent: JSON.stringify({ imports }) }));
 </script>
 </head>
