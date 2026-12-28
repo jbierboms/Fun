@@ -1,12 +1,10 @@
 // Grafikstufen und Leistungsregelung.
-import { clamp } from './util.js';
-
 // xr: Aufloesung im Headset (1 = Vorgabe des Headsets) · radius/trees: Gelaende bzw. Baeume in Kacheln zu 512 m
 // fog: [Dunst-Faktor, ab hier, bis hier voll] · work: ms je Bild fuers Nachladen in VR · tex: Aufloesung Navi, Instrumente
 export const QUALITY = {
-  niedrig: { lite: true, hi: false, xr: 0.7, foveation: 1, shadow: 0, ratio: 1, hz: 72, radius: 4, trees: 2, fog: [0.72, 1450, 1950], city: 1150, detail: 130, fine: 25, cars: 14, trucks: 4, houses: 18, small: 420, signs: 0.7, work: 1.6, nav: [320, 0.4], dash: [512, 0.12] },
-  mittel: { lite: false, hi: true, xr: 0.85, foveation: 0.7, shadow: 2048, ratio: 1.5, hz: 72, radius: 5, trees: 3, fog: [1, 2150, 2700], city: 1700, detail: 200, fine: 40, cars: 26, trucks: 8, houses: 35, small: 800, signs: 1, work: 2.5, nav: [384, 0.25], dash: [640, 0.09] },
-  hoch: { lite: false, hi: true, xr: 1, foveation: 0.2, shadow: 4096, ratio: 2, hz: 90, radius: 5, trees: 3, fog: [1, 2150, 2700], city: 1700, detail: 230, fine: 45, cars: 40, trucks: 10, houses: 45, small: 1200, signs: 1, work: 3, nav: [512, 0.16], dash: [1024, 0.066] },
+  niedrig: { lite: true, hi: false, xr: 0.7, foveation: 1, shadow: 0, ratio: 1, radius: 4, trees: 2, fog: [0.72, 1450, 1950], city: 1150, detail: 130, fine: 25, cars: 14, trucks: 4, houses: 18, small: 420, signs: 0.7, work: 1.6, nav: [320, 0.4], dash: [512, 0.12] },
+  mittel: { lite: false, hi: true, xr: 0.85, foveation: 0.7, shadow: 2048, ratio: 1.5, radius: 5, trees: 3, fog: [1, 2150, 2700], city: 1700, detail: 200, fine: 40, cars: 26, trucks: 8, houses: 35, small: 800, signs: 1, work: 2.5, nav: [384, 0.25], dash: [640, 0.09] },
+  hoch: { lite: false, hi: true, xr: 1, foveation: 0.2, shadow: 4096, ratio: 2, radius: 5, trees: 3, fog: [1, 2150, 2700], city: 1700, detail: 230, fine: 45, cars: 40, trucks: 10, houses: 45, small: 1200, signs: 1, work: 3, nav: [512, 0.16], dash: [1024, 0.066] },
 };
 export const quality = (name) => QUALITY[name] || QUALITY.mittel;
 
@@ -38,13 +36,5 @@ export class Perf {
       this.up = this.dist !== d0 || this.res !== r0;
     } else if (this.good > 6) this.up = false;
     return this.res !== r0 || this.dist !== d0;
-  }
-
-  // Aufloesung im Headset fuer das naechste Bild anfordern (Browser ohne die Funktion ignorieren es)
-  apply(renderer) {
-    const f = renderer.xr.getFrame(), space = renderer.xr.getReferenceSpace();
-    if (!f || !space) return;
-    const s = clamp(this.res * (this.ratio || 1), 0.3, 1);
-    for (const v of f.getViewerPose(space)?.views || []) if (v.requestViewportScale) v.requestViewportScale(s); else { this.canRes = false; this.res = 1; }
   }
 }

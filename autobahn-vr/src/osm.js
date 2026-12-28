@@ -71,7 +71,7 @@ export async function fetchWays(bb, { mock = false, city = false, land = false, 
     for (const ep of ENDPOINTS) {
       try {
         onStatus?.(`Lade ${city ? 'Stadt' : 'Autobahnen'} (${new URL(ep).host}) …`);
-        const res = await fetch(ep + qs);
+        const res = await fetch(ep + qs, { signal: AbortSignal.timeout(attempt ? 90000 : 30000) });
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const json = await parseOsm(await res.arrayBuffer());
         if (cache && !json.remark) {

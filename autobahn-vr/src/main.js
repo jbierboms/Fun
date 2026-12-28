@@ -166,14 +166,7 @@ async function enterVr() {
   renderer.xr.setFramebufferScaleFactor(q.xr); R.xrScale = q.xr;
   const session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor', 'bounded-floor'] });
   await renderer.xr.setSession(session);
-  setRate(session);
 }
-// Bildrate waehlen, die das Headset sicher haelt (Browser ohne die Funktion behalten ihre Vorgabe)
-function setRate(session) {
-  const l = [...(session.supportedFrameRates || [])].filter((v) => v >= 72).sort((a, b) => a - b), hz = quality(settings.gfx).hz;
-  if (l.length) session.updateTargetFrameRate?.(l.find((v) => v >= hz) || l[l.length - 1]).catch(() => {});
-}
-
 // Startseite mit dem Controller bedienen: Stick/Kreuz waehlt, A drueckt, links/rechts aendert, Start faehrt los
 function padMenu() {
   const pad = Input.prototype.pad, prev = {}, held = { k: '', at: 0 };
@@ -237,19 +230,35 @@ function setupRenderer() {
     };
   });
   renderer.xr.addEventListener('sessionstart', () => {
-    vrBtn.textContent = 'VR beenden'; menu.flat = false; R.perf.reset(); R.perf.res = 1; R.perf.canRes = true;
+    vrBtn.textContent = 'VR beenden'; menu.flat = false; R.perf.reset(); R.perf.res = 1;
     if (!G) return;
     G.recenter = 3; G.audio.start();
     G.hud.message('Los geht’s', 'Menü: Y oder Stick drücken', 4);
   });
   renderer.xr.addEventListener('sessionend', () => {
-    vrBtn.textContent = 'In VR fahren'; R.perf.reset(); R.perf.res = 1; R.perf.canRes = true;
+    vrBtn.textContent = 'In VR fahren'; R.perf.reset(); R.perf.res = 1;
     if (menu.isOpen) menu.close();
     if (!G) { location.reload(); return; } // Laden im Headset abgebrochen
     G.paused = false; G.offset.position.set(0, 0, 0); G.offset.rotation.set(0, 0, 0);
     G.camera.aspect = innerWidth / innerHeight; renderer.setSize(innerWidth, innerHeight);
   });
   setupVrMenu();
+  // Genau eine Bildschleife fuer alles, gestartet vor jeder VR-Sitzung: setAnimationLoop() waehrend einer Sitzung
+  // liesse zusaetzlich die Schleife des Fensters laufen, die ausserhalb des VR-Takts in den Headset-Puffer zeichnet.
+  let bad = 0;
+  R.loop = null;
+  renderer.setAnimationLoop(() => {
+    if (!R.loop) return;
+    if (renderer.xr.isPresenting && !renderer.xr.getFrame()) return;
+    try { R.loop(); bad = 0; } catch (e) { // im Headset lesbar statt schwarz
+      if (!bad) console.error(e);
+      if (++bad === 20) { status('Fehler: ' + e.message, true); input.attach(load.offset); load.placed = false; R.loop = loadLoop; if (!renderer.xr.isPresenting) { $('menu').hidden = false; $('start').disabled = false; } }
+    }
+  });
+}
+function loadLoop() { // Ladeanzeige im Headset
+  if (!R.renderer.xr.isPresenting) return;
+  R.input.update(0.016); R.menu.update(); R.load.render(R.renderer);
 }
 
 const CAMS = [['horizont', 'Horizont bleibt gerade'], ['leicht', 'neigt sich leicht mit'], ['starr', 'starr mit dem Motorrad']];
@@ -387,10 +396,7 @@ async function start(at = null) {
   if (!R) setupRenderer();
   if (G) teardown();
   const { renderer, input } = R;
-  renderer.setAnimationLoop(() => { // Ladeanzeige im Headset
-    if (!renderer.xr.isPresenting) return;
-    input.update(0.016); R.menu.update(); R.load.render(renderer);
-  });
+  R.loop = loadLoop;
   input.attach(R.load.offset);
   const live = { dead: false }, abort = new AbortController(), on = { signal: abort.signal };
   const cityMode = settings.mode === 'city', TILE = cityMode ? CITY_TILE : TILE_HWY;
@@ -410,7 +416,6 @@ async function start(at = null) {
   const q = quality(settings.gfx), perf = R.perf, ratio = () => renderer.setPixelRatio(Math.min(devicePixelRatio, q.ratio) * perf.res);
   perf.res = perf.dist = 1; perf.reset(); perf.wait = 12;
   if (!renderer.xr.isPresenting) ratio();
-  else setRate(renderer.xr.getSession());
   renderer.xr.setFoveation(q.foveation);
 
   // Renderer / Szene
@@ -692,7 +697,7 @@ async function start(at = null) {
   const clock = new THREE.Clock();
   const tmpV = new THREE.Vector3(), tmpQ = new THREE.Quaternion(), tmpE = new THREE.Euler();
 
-  renderer.setAnimationLoop(() => {
+  R.loop = () => {
     const real = clock.getDelta(), dt = Math.min(real, 0.05), t0 = performance.now();
     const xr = renderer.xr.isPresenting;
     const inp = input.update(dt);
@@ -823,10 +828,9 @@ async function start(at = null) {
     });
     renderer.render(scene, camera);
     if (R.menu.isOpen || paused || document.hidden) { perf.skip = 45; return; }
-    perf.base = xr ? R.xrScale : 1; perf.ratio = xr ? Math.min(1, q.xr / R.xrScale) : 1;
+    perf.base = xr ? R.xrScale : 1; perf.canRes = !xr;
     if (perf.frame(real * 1000, performance.now() - t0, xr ? renderer.xr.getSession().frameRate || 72 : 0)) { world.near = perf.dist; if (!xr) ratio(); }
-    if (xr) perf.apply(renderer);
-  });
+  };
 }
 
 function spawnNear(world, x, z, bike, street = '') {

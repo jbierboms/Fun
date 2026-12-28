@@ -124,14 +124,14 @@ export class VrMenu {
 // Einfache Ladeszene, solange im Headset eine neue Strecke geladen wird
 export class LoadScene {
   constructor() {
-    this.scene = new THREE.Scene(); this.scene.background = new THREE.Color(0x141028);
+    this.scene = new THREE.Scene(); this.scene.background = new THREE.Color(0x3a3570);
     this.offset = new THREE.Group(); this.scene.add(this.offset);
     this.camera = new THREE.PerspectiveCamera(70, 1, 0.05, 100); this.offset.add(this.camera);
     this.c = document.createElement('canvas'); this.c.width = 1024; this.c.height = 200;
     this.tex = new THREE.CanvasTexture(this.c); this.tex.colorSpace = THREE.SRGBColorSpace;
     this.board = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.3125), new THREE.MeshBasicMaterial({ map: this.tex, transparent: true, toneMapped: false }));
     this.scene.add(this.board, new THREE.HemisphereLight(0xffffff, 0x404060, 2));
-    const grid = new THREE.GridHelper(40, 40, 0x4a3f80, 0x2a2450); grid.position.y = -1.4; this.scene.add(grid);
+    const grid = new THREE.GridHelper(40, 40, 0x9d90e0, 0x5a5098); grid.position.y = -1.4; this.scene.add(grid);
     this.placed = false;
   }
   text(t) {

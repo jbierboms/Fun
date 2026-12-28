@@ -66,7 +66,7 @@ Fahrleistung, Schräglagengrenze, Getriebe und Klang stehen in `src/specs.js`.
 - **Kreuzungen:** `RoadNetwork.blend()` ist eine durchgehende Höhenfunktion über alle Straßen, die Bild und Physik gemeinsam nutzen.
 - **Boden:** `src/land.js` malt Wiesen, Äcker, Wald, Wasser und Pflaster aus OSM je Geländekachel in eine kleine Karte. Auf der Autobahn stehen erfundene Häuser nur in Wohngebieten der Karte. Ohne Kartendaten gilt die erfundene Landschaft.
 - **Auffahrten:** `rampMouths()` in `src/roads.js` macht das letzte Stück einer Rampe zur Straße, damit es an der Kreuzungslogik teilnimmt. Rund um Auffahrten gibt es keine Gehwege, solange OSM keine kennt.
-- **Leistung:** `src/quality.js` enthält die Grafikstufen und regelt bei Einbrüchen Auflösung oder Sichtweite nach. Kartendaten und Höhenkacheln werden in einem Worker gelesen (`src/worker.js`), alles Übrige entsteht in kleinen Portionen je Bild.
+- **Leistung:** `src/quality.js` enthält die Grafikstufen und nimmt bei Einbrüchen die Sichtweite zurück (am Bildschirm auch die Auflösung). Kartendaten und Höhenkacheln werden in einem Worker gelesen (`src/worker.js`), alles Übrige entsteht in kleinen Portionen je Bild.
 - **Schilder:** `src/signs.js` (Straßennamen, Tempolimit, Stopp, Vorfahrt, Einbahn), alle in einer gemeinsamen Textur.
 - **Navi:** `src/nav.js` (Karte, Kompass, Route).
 - **Stadt:** `src/city.js` baut Häuser aus OSM-Umrissen in kleinen Schritten während der Fahrt; Fenster entstehen im Shader.
