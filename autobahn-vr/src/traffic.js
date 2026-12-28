@@ -1,6 +1,6 @@
 // Einfacher KI-Verkehr auf den Richtungsfahrbahnen.
 import * as THREE from 'three';
-import { clamp } from './util.js';
+import { clamp, damp } from './util.js';
 import { colored, contactMaterial, mergeColored } from './style.js';
 
 export const CAR_COLORS = [0xeceae4, 0x24262c, 0x9aa0a8, 0x2f5a94, 0xb23a30, 0x4a7358, 0xcfc4aa, 0x55626e, 0xdba23a, 0x79a9c4];
@@ -79,7 +79,7 @@ export class Traffic {
     this.spawnTimer = 0;
     this.hitCooldown = 0;
     this.passes = [];
-    this._m = new THREE.Matrix4(); this._q = new THREE.Quaternion(); this._e = new THREE.Euler(); this._p = new THREE.Vector3(); this._s = new THREE.Vector3(1, 1, 1);
+    this._m = new THREE.Matrix4(); this._q = new THREE.Quaternion(); this._e = new THREE.Euler(0, 0, 0, 'YXZ'); this._p = new THREE.Vector3(); this._s = new THREE.Vector3(1, 1, 1);
   }
 
   // Autos, an denen man gerade vorbeifaehrt: [{ rel }]
@@ -226,7 +226,7 @@ export class Traffic {
       while (c.i > 0 && r.s[c.i] > along0) c.i--;
       const t = clamp((along0 - r.s[c.i]) / (r.s[c.i + 1] - r.s[c.i] || 1), 0, 1);
       const p = net.pointAt(r, c.i, t, d * r.laneOffset(c.lane));
-      c.x = p.x; c.y = p.y; c.z = p.z; c.yaw = Math.atan2(-p.tx * d, -p.tz * d); c.grade = d * net.gradeAt(r, c.i, t);
+      c.x = p.x; c.y = p.y; c.z = p.z; c.yaw = Math.atan2(-p.tx * d, -p.tz * d); c.grade = damp(c.grade ?? d * net.gradeAt(r, c.i, t), d * net.gradeAt(r, c.i, t), 12, dt);
       if (city) {
         const k = Math.exp(-dt * (0.6 + c.speed * 0.28)); c.bx *= k; c.bz *= k; c.byaw *= k;
         c.x += c.bx; c.z += c.bz; c.yaw += c.byaw;

@@ -56,7 +56,7 @@ Fahrleistung, Schräglagengrenze, Getriebe und Klang stehen in `src/specs.js`.
 
 **Navi und Kompass:** Gerät links am Lenker, am Bildschirm zusätzlich unten rechts. Ziel mit `N` / „Navi“ oder im VR-Menü per Tastatur eingeben. Start- und Zielkoordinaten gehen dafür an einen OSRM-Server (routing.openstreetmap.de, ersatzweise router.project-osrm.org); ohne Antwort rechnet das Spiel auf den schon geladenen Straßen. Adressen suchen Nominatim und, falls die Hausnummer fehlt, Photon.
 
-**Schaltung:** Automatik oder von Hand (`src/gearbox.js`) mit Schub je Gang, Begrenzer und Motorbremse. Zurückschalten, das den Motor überdrehen würde, wird verweigert.
+**Schaltung:** Automatik oder von Hand (`src/gearbox.js`) mit Schub je Gang, Begrenzer und Motorbremse. Die **Motorbremse** wirkt mit beiden Schaltungen, wächst mit Drehzahl und kleinem Gang und ist in vier Stufen einstellbar. Zurückschalten, das den Motor überdrehen würde, wird verweigert.
 
 **Kamera:** Horizont gerade, leicht geneigt oder starr mit dem Motorrad (volle Schräglage; in VR kann das Übelkeit auslösen).
 
@@ -72,7 +72,7 @@ Fahrleistung, Schräglagengrenze, Getriebe und Klang stehen in `src/specs.js`.
 - **Navi:** `src/nav.js` (Karte, Kompass, Route).
 - **Stadt:** `src/city.js` baut Häuser aus OSM-Umrissen in kleinen Schritten während der Fahrt; Fenster entstehen im Shader.
 - **Gelände:** Terrarium-Höhenkacheln (AWS Open Data). Low-Poly-Kacheln, entlang der Straßen eingeschnitten bzw. aufgeschüttet. Dazu prozedurale Felder, Wälder und Windräder.
-- **Physik:** Einspurmodell (`src/dynamics.js`): Schräglage als inverses Pendel, Querbeschleunigung aus Lenkwinkel und Tempo, Selbstlenkung des Vorderrads (richtet sich auf), Countersteering, max. ~54° Schräglage, Leitplanken mit Lücken an Auffahrten, Offroad-Bremse.
+- **Physik:** Einspurmodell (`src/dynamics.js`): Schräglage als inverses Pendel, Querbeschleunigung aus Lenkwinkel und Tempo, Selbstlenkung des Vorderrads (richtet sich auf), Countersteering, max. ~54° Schräglage, Leitplanken mit Lücken an Auffahrten, Offroad-Bremse. Der Kurvenradius folgt aus Schräglage, Tempo und Reifen: R = v²/(g·tan φ), wobei φ um den seitlich wandernden Aufstandspunkt des runden Reifens korrigiert ist. Bremsen und Beschleunigen verbrauchen Haftung, das Motorrad richtet sich dann auf. Reifenbreite und Haftung stehen je Motorrad in `src/specs.js`.
 - **Look:** `src/style.js` berechnet den Dunst für Himmel, Berge und Nebel mit derselben Funktion (glüht zur Sonne hin). Echte Schatten im Bereich um den Fahrer, eingebackene Verdeckung in den Modellen, Felder mit Saatreihen im Shader. Kein Post-Processing. Tageszeit-Farben in `src/sky.js`. Die Option **Grafik** regelt Schatten und Detailgrad.
 - **Tempogefühl:** Asphaltstruktur mit Quernähten, Staubfäden im Fahrtwind (`src/speedfx.js`), Windstöße beim Überholen, leichtes Vibrieren in den Controllern.
 - **Komfort:** horizontstabile Kamera (Standard), optionale Tunnel-Vignette bei Drehungen, Recenter.

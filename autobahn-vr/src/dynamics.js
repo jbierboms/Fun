@@ -3,7 +3,9 @@
 // Schraeglage phi (rechts +) folgt einem inversen Pendel:
 //   phi'' = (g sin(phi) - a_lat cos(phi)) / H - C phi'
 // Querbeschleunigung aus dem Lenkwinkel (Einspurmodell):
-//   a_lat = v^2 tan(delta) / WB,   Gierrate = v tan(delta) / WB
+//   a_lat = v^2 tan(delta) / WB
+// Das regelt nur, wie das Motorrad in die Schraeglage kommt. Wie eng die Kurve wird, folgt aus der Schraeglage
+// selbst, siehe lateral().
 // Lenkwinkel = Selbstlenkung (Vorderrad lenkt in die Schraeglage, Nachlauf/Kreisel)
 //            + Fahrereingabe (Lenkimpuls). Lenker nach rechts -> Bike kippt nach links.
 
@@ -14,6 +16,23 @@ export const MAX_LEAN = 0.95; // ~54 Grad
 const DAMP = 2.6; // Rolldaempfung
 const SELF = 0.18; // Ueberschuss der Selbstlenkung -> richtet sich ohne Eingabe langsam auf
 const RIDER = 5.5; // max. Querbeschleunigung durch Lenkimpuls (m/s^2)
+
+// --- Kurve aus Schraeglage, Tempo und Reifen ---
+// Die Reifen sind rund: In Schraeglage wandert der Aufstandspunkt zur Seite, wirksam ist nur der Winkel zwischen
+// Aufstandspunkt und Schwerpunkt. Breite Reifen brauchen deshalb fuer dieselbe Kurve mehr Schraeglage.
+// Querbeschleunigung a = g tan(wirksam), Kurvenradius R = v^2 / a.
+const HC = 0.66; // Schwerpunkt mit Fahrer (m)
+export function lateral(lean, tyre) {
+  const r = tyre.width * 0.5, s = Math.sin(lean), c = Math.cos(lean);
+  return (G * (HC - r) * s) / (r + (HC - r) * c);
+}
+export function leanFor(a, tyre) { // Umkehrung von lateral()
+  const r = tyre.width * 0.5, phi = Math.atan(a / G);
+  return phi + Math.asin((r / (HC - r)) * Math.sin(phi));
+}
+// Haftung quer; Bremsen und Beschleunigen verbrauchen einen Teil davon (Reibungsellipse). used = Anteil laengs 0..1
+export const gripLat = (tyre, used, off) => tyre.mu * (off ? 0.5 : 1) * G * Math.sqrt(1 - (0.8 * Math.min(1, used)) ** 2);
+
 const V_MIN = 4; // darunter "unsichtbare Balance"
 
 export function stepLean(st, v, u, dt, maxLean = MAX_LEAN) {
@@ -37,7 +56,6 @@ export function stepLean(st, v, u, dt, maxLean = MAX_LEAN) {
     }
   }
   st.delta = delta;
-  st.yawRate = (v * Math.tan(delta)) / WB; // rechts +
   return hit;
 }
 
@@ -56,12 +74,12 @@ export function nextSteerMode(cs, v, bar, dt) {
   return to ? Math.min(1, cs + step) : Math.max(0, cs - step);
 }
 const soft = (x) => { const c = Math.max(-1, Math.min(1, x)); return c * (0.5 + 0.5 * Math.abs(c)); };
-export function barSteer(bar, roll, v, cs, maxLean) {
+export function barSteer(bar, roll, v, cs, maxLean, tyre) {
   // Fahrrad: Lenker 1:1, die Schraeglage folgt aus der Kurve
   const ve = Math.max(v, 0.1), k = 1 - 0.45 * Math.max(0, Math.min(1, (v - 3) / 5));
-  const lim = (G * Math.tan(LOW_LEAN)) / ve;
+  const lim = lateral(LOW_LEAN, tyre) / ve;
   const yaw = Math.max(-lim, Math.min(lim, (v * Math.tan(Math.max(-0.65, Math.min(0.65, bar)) * k)) / WB));
-  const leanLow = Math.atan((yaw * v) / G);
+  const leanLow = leanFor(yaw * v, tyre);
   // Gegenlenken: Druck bestimmt die Schraeglage; Gewicht nach innen (Hand tiefer) hilft mit
   const leanHigh = Math.max(-0.95, Math.min(0.95, -soft(bar / 0.42) + 0.3 * soft(roll / 0.6))) * maxLean;
   return { yaw, lean: leanLow + (leanHigh - leanLow) * cs };

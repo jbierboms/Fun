@@ -393,7 +393,7 @@ totalEmissiveRadiance += winGlow;`);
 
   // Laternen und geparkte Autos
   * _street(roads) {
-    const lamps = [], cars = [], net = this.world.network, q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1);
+    const lamps = [], cars = [], net = this.world.network, q = new THREE.Quaternion(), tilt = new THREE.Euler(0, 0, 0, 'YXZ'), one = new THREE.Vector3(1, 1, 1);
     const free = (r, x, z, pad) => {
       let ok = true;
       net.forEachSeg(x, z, 12, (o, i) => { if (ok && o !== r && !o.tunnel) { const p = net._proj(o, i, x, z); if (p.d2 < (o.hw + pad) ** 2) ok = false; } });
@@ -401,7 +401,7 @@ totalEmissiveRadiance += winGlow;`);
     };
     for (const r of roads) {
       const place = (s, lat) => { let i = Math.min(r.n - 2, Math.floor((s / r.length) * (r.n - 1))); return net.pointAt(r, i, Math.min(1, Math.max(0, (s - r.s[i]) / (r.s[i + 1] - r.s[i]))), lat); };
-      const add = (list, p, yaw, dy) => list.push(new THREE.Matrix4().compose(new THREE.Vector3(p.x, p.y + dy, p.z), q.setFromAxisAngle(up, yaw), one));
+      const add = (list, p, yaw, dy, pitch = 0) => list.push(new THREE.Matrix4().compose(new THREE.Vector3(p.x, p.y + dy, p.z), q.setFromEuler(tilt.set(pitch, yaw, 0)), one));
       for (let s = 16; s < r.length - 4; s += 32) {
         const side = r.rank >= 4 && Math.floor(s / 32) % 2 ? -1 : 1, p = place(s, side * (r.hw + (r.bridge ? 1.4 : 2.7)));
         if (r.walk && free(r, p.x, p.z, 0.5)) add(lamps, p, Math.atan2(-p.tx, -p.tz) + (side < 0 ? Math.PI : 0), -0.1);
@@ -412,7 +412,8 @@ totalEmissiveRadiance += winGlow;`);
         if (Math.abs((s % 32) - 16) < 3.2 && side > 0) continue; // Platz fuer die Laterne
         const p = place(s, side * (r.hw + 1.05));
         if (!free(r, p.x, p.z, 4) || !free(r, p.x + p.tx * 2.4, p.z + p.tz * 2.4, 2) || !free(r, p.x - p.tx * 2.4, p.z - p.tz * 2.4, 2)) continue;
-        add(cars, p, Math.atan2(-p.tx, -p.tz) + (side < 0 && !r.oneway ? Math.PI : 0), -0.05);
+        const back = side < 0 && !r.oneway, f = place(Math.min(r.length, s + 1.3), side * (r.hw + 1.05)), b = place(s - 1.3, side * (r.hw + 1.05)); // am Hang mitneigen
+        add(cars, p, Math.atan2(-p.tx, -p.tz) + (back ? Math.PI : 0), -0.05, Math.atan((f.y - b.y) / 2.6) * (back ? -1 : 1));
         const o = { x: p.x, z: p.z, tx: p.tx, tz: p.tz };
         for (const i of new Set([-2.6, 0, 2.6].flatMap((a) => [-1.3, 1.3].map((c) => Math.floor((p.x + p.tx * a - p.tz * c) / GRID) + ',' + Math.floor((p.z + p.tz * a + p.tx * c) / GRID))))) this._put(...i.split(','), o);
         yield;

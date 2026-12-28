@@ -31,7 +31,7 @@ const params = new URLSearchParams(location.search);
 
 // ---------- Einstellungen ----------
 const SETTINGS_KEY = 'avr-settings';
-const defaults = { xrRes: 1, mode: 'free', place: 'fra', track: 'avus', palette: 'abend', traffic: true, vignette: 0.6, cam: 'horizont', camSoft: 'mittel', gearbox: 'auto', city: 'berlin', customCity: null, parked: 'wenig', gfx: 'mittel', sens: 1, livery: 'rot', bike: 'sport', custom: null };
+const defaults = { xrRes: 1, engineBrake: 1, mode: 'free', place: 'fra', track: 'avus', palette: 'abend', traffic: true, vignette: 0.6, cam: 'horizont', camSoft: 'mittel', gearbox: 'auto', city: 'berlin', customCity: null, parked: 'wenig', gfx: 'mittel', sens: 1, livery: 'rot', bike: 'sport', custom: null };
 let settings = { ...defaults };
 try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}')); } catch { /* egal */ }
 if (settings.tilt) settings.cam = 'leicht'; // alte Einstellung
@@ -112,6 +112,7 @@ function setupMenu() {
   $('traffic').checked = settings.traffic;
   $('cam').value = settings.cam;
   $('gearbox').value = settings.gearbox;
+  $('enginebrake').value = settings.engineBrake;
   $('parked').value = settings.parked;
   $('gfx').value = settings.gfx;
   $('xrres').value = settings.xrRes;
@@ -142,6 +143,7 @@ function setupMenu() {
     settings.traffic = $('traffic').checked;
     settings.cam = $('cam').value;
     settings.gearbox = $('gearbox').value;
+    settings.engineBrake = +$('enginebrake').value;
     settings.parked = $('parked').value;
     settings.gfx = $('gfx').value;
     settings.xrRes = +$('xrres').value;
@@ -325,6 +327,7 @@ function setupVrMenu() {
     { label: 'Kamera', ...live('cam', CAMS) },
     { label: 'Kamera folgt', ...live('camSoft', [['direkt', 'direkt'], ['mittel', 'mittel'], ['weich', 'weich']]) }, // wirkt nur, wenn die Kamera mitkippt
     { label: 'Schaltung', ...live('gearbox', GEARS, applyGearbox) },
+    { label: 'Motorbremse', ...live('engineBrake', [[0, 'aus'], [0.6, 'schwach'], [1, 'normal'], [1.5, 'stark']], () => { if (G) G.bike.box.eb = settings.engineBrake; }) },
     { label: 'VR-Lenkung', value: () => Math.round(settings.sens * 100) + ' %', step: (d) => { settings.sens = clamp(Math.round((settings.sens + d * 0.1) * 100) / 100, 0.4, 1.6); input.sensitivity = settings.sens; save(); } },
     { label: 'Vignette', ...live('vignette', [[0, 'aus'], [0.35, 'schwach'], [0.6, 'mittel'], [1, 'stark']]) },
     { label: 'Ton', ...cyc(() => !G.muted, (v) => { G.muted = !v; G.audio.setMuted(!v); }, () => [[true, 'an'], [false, 'aus']]) },
@@ -593,6 +596,7 @@ async function start(at = null) {
   const EYE = new THREE.Vector3(...spec.eye);
   scene.add(model);
   const bike = new Bike(world, model, { manual: settings.gearbox === 'manuell' });
+  bike.box.eb = settings.engineBrake;
   const head = new THREE.SpotLight(0xfff1d6, pal.headlight, 160, 0.45, 0.5, 1.2);
   head.position.set(0, 0.9, -1.1);
   head.target.position.set(0, -2, -40);
@@ -746,6 +750,7 @@ async function start(at = null) {
     if (ev.recenter) { G.recenter = 1; input.barRef = null; }
 
     if (!paused) {
+      bike.autoGear = audio.gear;
       bike.update(dt, inp);
       if (inp.handlebar) model.userData.bars.rotation.y = -clamp(input.barAngle, -0.7, 0.7);
       for (const e of bike.events) {

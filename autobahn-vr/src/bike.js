@@ -1,12 +1,13 @@
 // Motorrad: Modell + Arcade-Fahrphysik.
 import * as THREE from 'three';
 import { clamp, damp, lerp, wrapAngle, segProject } from './util.js';
-import { barSteer, nextSteerMode, riderControl, stepLean, WB } from './dynamics.js';
+import { barSteer, gripLat, lateral, leanFor, nextSteerMode, riderControl, stepLean, WB } from './dynamics.js';
 import { SPECS } from './specs.js';
-import { Gearbox } from './gearbox.js';
+import { coast, Gearbox } from './gearbox.js';
 
 const G = 9.81;
 const REVERSE = 1.7; // m/s rueckwaerts, gut 6 km/h
+const ROLL = 0.35; // Rollwiderstand (m/s^2)
 const SUSP = 9; // Eigenfrequenz der Federung (rad/s)
 
 export class Bike {
@@ -36,6 +37,8 @@ export class Bike {
     this.thr = 0;
     this.cs = 0; // VR-Lenker: 0 = wie Fahrrad, 1 = Gegenlenken
     this.leanCmd = 0;
+    this.autoGear = 0; // Gang der Automatik (audio.js), 0 = aus dem Tempo schaetzen
+    this.aLat = 0;
   }
 
   get forward() { return new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)); }
@@ -87,9 +90,14 @@ export class Bike {
     // Unten begrenzt die Haftung, oben die Leistung; Luftwiderstand passend zur Hoechstgeschwindigkeit
     const man = this.box.manual;
     const pull = man ? this.box.thrust(v, thr, dt) : thr * Math.min(acc, power / Math.max(v, 1));
-    let a = off ? Math.min(pull, thr * acc) * Math.max(0, 1 - (v / 24) ** 2) : pull - (power / vmax ** 3) * v * v;
+    let a = off ? Math.min(pull, thr * acc) * Math.max(0, 1 - (v / 24) ** 2) : pull - ((power / vmax - ROLL) / vmax ** 2) * v * v;
     a -= inp.brake * this.spec.brake;
-    if (man) a -= 0.15; else if (thr < 0.05) a -= 0.9 + v * 0.008;
+    // Rollwiderstand, Kurvenwiderstand der Reifen, Motorbremse (bei Handschaltung in thrust() enthalten)
+    a -= ROLL + 0.04 * Math.abs(this.aLat);
+    if (!man && !off) {
+      let g = this.autoGear; if (!g) for (g = 1; g < this.box.top && v > this.spec.gears[g] * 0.55;) g++;
+      a -= coast(thr) * this.box.drag(v, g);
+    }
     if (off) a -= 1.5 + 0.004 * v * v;
     if (this.frozen) a = -12;
     if (this.air) a = -0.002 * v * v;
@@ -102,17 +110,23 @@ export class Bike {
     this.speed = v;
 
     // Lenken / Schräglage – Einspurmodell mit Countersteering (siehe dynamics.js)
-    const maxLean = this.spec.lean * clamp(v / 12, 0.2, 1);
+    // Mehr Schraeglage, als die Reifen gerade halten, laesst der Fahrer nicht zu: Bremsen richtet das Motorrad auf
+    const tyre = this.spec.tyre, grip = gripLat(tyre, Math.max(inp.brake, a > 0 ? a / (tyre.mu * G) : 0), off);
+    const maxLean = Math.min(this.spec.lean * clamp(v / 12, 0.2, 1), leanFor(grip, tyre));
     const steer = inp.steer;
-    let targetLean = steer * maxLean * 0.9, yawBar = 0;
+    let yawLow = 0;
+    // Ganz langsam begrenzt der Lenkeinschlag die Kurve, die Schraeglage folgt daraus
+    const vs = Math.abs(v), low = leanFor((vs * vs * Math.tan(Math.abs(steer) * 0.55)) / WB, tyre);
+    let targetLean = Math.sign(steer) * Math.min(Math.abs(steer) * maxLean * 0.9, low);
     if (inp.handlebar) {
       this.cs = nextSteerMode(this.cs, v, inp.bar, dt);
-      const b = barSteer(inp.bar, inp.barRoll, v, this.cs, maxLean);
+      const b = barSteer(inp.bar, inp.barRoll, v, this.cs, maxLean, tyre);
       // Je schneller, desto traeger rollt das Bike (Kreiselwirkung der Raeder)
       const roll = lerp(2.0, 0.9, clamp(v / 65, 0, 1)) * dt;
       this.leanCmd += clamp(b.lean - this.leanCmd, -roll, roll);
-      targetLean = this.leanCmd; yawBar = b.yaw;
+      targetLean = this.leanCmd; yawLow = b.yaw;
     } else {
+      yawLow = v < 1 ? (v * Math.tan(steer * 0.55)) / WB : lateral(targetLean, tyre) / v;
       this.cs = v > 7 ? 1 : 0; this.leanCmd = this.ls.lean;
     }
     // Der "virtuelle Fahrer" erzeugt den Gegenlenk-Impuls, der zur Ziel-Schraeglage fuehrt.
@@ -120,7 +134,9 @@ export class Bike {
     let yawPhys = 0;
     if (!this.air) {
       const hit = stepLean(this.ls, v, u, dt, this.spec.lean);
-      yawPhys = this.ls.yawRate;
+      // Kurve aus Schraeglage, Tempo und Reifen: R = v^2 / a
+      this.aLat = clamp(lateral(this.ls.lean, tyre), -grip, grip);
+      yawPhys = this.aLat / Math.max(v, 2);
       if (hit && v > 8) {
         this._scrapeT = (this._scrapeT || 0) - dt;
         if (this._scrapeT <= 0) { this.events.push('scrape'); this._scrapeT = 0.25; }
@@ -130,12 +146,10 @@ export class Bike {
     }
     // Schritttempo: direkt lenken (kein Gegenlenken), Bike bleibt aufrecht
     const s = inp.handlebar ? this.cs : clamp((v - 2) / 6, 0, 1);
-    const yawLow = inp.handlebar ? yawBar : (v * Math.tan(steer * 0.55)) / WB;
-    if (s < 1 && !inp.handlebar) { this.ls.lean *= 1 - (1 - s) * Math.min(1, dt * 6); }
     this.lean = this.ls.lean;
     this.steerAngle = lerp(steer * 0.55, this.ls.delta || 0, s);
     let yawRate = lerp(yawLow, yawPhys, s);
-    if (this.air) yawRate = 0;
+    if (this.air) yawRate = this.aLat = 0;
     // yawRate > 0 = Rechtskurve = Gier nimmt ab
     this.yaw = wrapAngle(this.yaw - yawRate * dt);
     this.yawRate = yawRate;

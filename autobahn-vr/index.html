@@ -78,7 +78,7 @@
 </style>
 <script>
 // VERSION bei jeder Veroeffentlichung erhoehen: sonst mischt der Browser-Cache bis zu 10 Minuten alte und neue Module.
-const VERSION = '2026-12-28a';
+const VERSION = '2026-12-28b';
 const imports = {"three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"};
 for (const f of 'audio background bike bikemodels circuits city dash dynamics elevation engine-dsp gearbox grade hud input land main merge mock nav osm quality race roads scenery signs sky specs speedfx style terrain tracks traffic util vrmenu worker'.split(' ')) imports[`./src/${f}.js`] = `./src/${f}.js?v=${VERSION}`;
 document.head.append(Object.assign(document.createElement('script'), { type: 'importmap', textContent: JSON.stringify({ imports }) }));
@@ -127,6 +127,7 @@ document.head.append(Object.assign(document.createElement('script'), { type: 'im
         <label class="row"><input type="checkbox" id="traffic"> Verkehr</label>
         <label class="row">Parkende Autos <select id="parked"><option value="keine">keine</option><option value="wenig">wenige</option><option value="viele">viele</option></select></label>
         <label class="row">Schaltung <select id="gearbox"><option value="auto">Automatik</option><option value="manuell">von Hand</option></select></label>
+        <label class="row">Motorbremse <select id="enginebrake"><option value="0">aus</option><option value="0.6">schwach</option><option value="1">normal</option><option value="1.5">stark</option></select></label>
         <label class="row">Kamera <select id="cam"><option value="horizont">Horizont gerade</option><option value="leicht">neigt sich leicht</option><option value="starr">starr mit Motorrad</option></select></label>
         <label class="row">VR-Lenkung <input type="range" id="sens" min="0.4" max="1.6" step="0.05" style="flex:1"> <span id="sensv"></span></label>
       </div>
