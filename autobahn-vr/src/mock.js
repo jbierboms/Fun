@@ -23,7 +23,7 @@ export function buildMockElements() {
   const center = (s) => ({ x: 600 * Math.sin(s / 2500) + 250 * Math.sin(s / 900), z: 10000 - s });
   const STEP = 50, LEN = 20000;
   const splits = [0, 2000, 4000, 5000, 5400, 7000, 8000, 9000, 11000, 12000, 13000, 15000, 17000, 20000];
-  const seg = (a) => (a === 5000 ? { bridge: 'yes', layer: '1' } : a === 12000 ? { tunnel: 'yes', layer: '-1' } : {});
+  const seg = (a) => (a === 9000 ? { maxspeed: '120' } : a === 11000 ? { maxspeed: 'none' } : a === 5000 ? { bridge: 'yes', layer: '1' } : a === 12000 ? { tunnel: 'yes', layer: '-1' } : {});
 
   function carriage(off, reverse) {
     const ids = [], pts = [];
@@ -105,6 +105,7 @@ export function buildMockCity() {
     if (j === 13) continue;
     if (i >= 4 && i < 7 && j >= 4 && j < 7) { for (let k = 0; k < 5; k++) els.push({ type: 'node', id: id++, tags: { natural: 'tree' }, ...g([x0 + 20 + hs(i, j, k) * 70, z0 + 20 + hs(j, i, k) * 70]) }); continue; }
     const a = Math.max(x0, px(i, j + 1)[0]) + 9, b = Math.min(x1, px(i + 1, j)[0]) - 9, c = Math.max(z0, px(i + 1, j)[1]) + 9, d = Math.min(z1, px(i, j + 1)[1]) - 9;
+    if (Math.hypot(i - N, j - 8) > 9.5) { poly([[a, c], [b, c], [b, d], [a, d]], { landuse: (i + j) % 3 ? 'farmland' : 'meadow' }); continue; }
     if (Math.hypot(i - N, j - 8) > 7) { // Vorstadt: Einzelhaeuser
       for (let u = 0; u < 3; u++) for (const v of [0, 1]) { const x = a + 6 + u * 28, z = v ? d - 14 : c + 4; poly([[x, z], [x + 13, z], [x + 13, z + 9 + hs(i, j, u) * 2], [x, z + 9 + hs(i, j, u) * 2]], { building: 'house', 'building:levels': '2' }); }
       continue;
@@ -118,8 +119,21 @@ export function buildMockCity() {
     if (hs(i, j, 9) > 0.86) poly([[a + 32, c + 26], [b - 32, c + 26], [b - 32, d - 26], [a + 32, d - 26]], { building: 'office', height: String(50 + Math.floor(hs(i, j, 5) * 70)) });
   }
   { const [a, c] = px(4, 4), [b, d] = px(7, 7); poly([[a + 6, c + 6], [b - 6, c + 6], [b - 6, d - 6], [a + 6, d - 6]], { leisure: 'park' }); }
+  for (const [i, j, k] of [[9, 9, 'stop'], [8, 9, 'give_way'], [9, 7, 'stop']]) els.push({ type: 'node', id: nid(i, j), tags: { highway: k }, ...g(px(i, j)) });
   // Fluss als Relation aus zwei Teilstuecken
   const top = [], bot = []; for (let x = -1300; x <= 1300; x += 50) { top.push([x, riverZ - 24 + 8 * Math.sin(x / 170)]); bot.push([x, riverZ + 24 + 8 * Math.sin(x / 170)]); }
   els.push({ type: 'relation', id: id++, tags: { natural: 'water', type: 'multipolygon' }, members: [{ type: 'way', role: 'outer', geometry: [...top, bot[bot.length - 1]].map(g) }, { type: 'way', role: 'outer', geometry: [top[0], ...bot].map(g) }] });
   return (cityCache = els);
+}
+
+// Testgelaende: Aecker, Wiesen, Wald, See und ein Dorf neben der Strecke
+export function buildMockLand() {
+  const proj = new Projection(MOCK_ORIGIN.lat, MOCK_ORIGIN.lon), els = [];
+  const kinds = [{ landuse: 'farmland' }, { landuse: 'meadow' }, { landuse: 'farmland' }, { landuse: 'forest' }, { landuse: 'farmland' }, { landuse: 'residential' }, { landuse: 'meadow' }, { natural: 'water' }];
+  let id = 7e6;
+  for (let i = -14; i < 14; i++) for (let j = -14; j < 14; j++) {
+    const x = i * 260 + 60 * Math.sin(j), z = j * 190, w = 236, h = 176, s = 40 * Math.sin(i * 1.7), R = [[x, z], [x + w, z + s], [x + w, z + h + s], [x, z + h], [x, z]];
+    els.push({ type: 'way', id: id++, geometry: R.map(([a, b]) => proj.toLatLon(a, b)), tags: kinds[Math.abs(i * 5 + j * 3 + ((i * j) % 7)) % 8] });
+  }
+  return els;
 }

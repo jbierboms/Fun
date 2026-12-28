@@ -146,10 +146,10 @@ export class Navi {
     x.setTransform(1, 0, 0, 1, 0, 0); x.fillStyle = light ? '#e8e4d8' : '#1a1d2b'; x.fillRect(0, 0, S, S);
     // Karte dreht sich mit: Fahrtrichtung ist oben
     x.save(); x.translate(cx, cy); x.rotate(bike.yaw); x.scale(k, k); x.translate(-px, -pz);
-    if (city) for (const a of w.city.areas) {
+    for (const a of w.land.areas) {
       const b = a.bbox;
-      if (b.minX > px + R || b.maxX < px - R || b.minZ > pz + R || b.maxZ < pz - R) continue;
-      x.fillStyle = a.water ? (light ? '#9cc6e8' : '#1d3b5c') : light ? '#c3dcae' : '#20382c'; x.beginPath();
+      if (a.kind === 'pflaster' || a.kind === 'wohnen' || b.minX > px + R || b.maxX < px - R || b.minZ > pz + R || b.maxZ < pz - R) continue;
+      x.fillStyle = a.water ? (light ? '#9cc6e8' : '#1d3b5c') : a.kind === 'acker' ? (light ? '#dcc9a8' : '#33291f') : a.kind === 'wood' ? (light ? '#a5c794' : '#1a3022') : light ? '#c3dcae' : '#20382c'; x.beginPath();
       for (const ring of [...a.rings, ...a.holes]) { ring.forEach((p, i) => (i ? x.lineTo(p[0], p[1]) : x.moveTo(p[0], p[1]))); x.closePath(); }
       x.fill('evenodd');
     }

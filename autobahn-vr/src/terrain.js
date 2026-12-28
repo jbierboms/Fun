@@ -96,11 +96,11 @@ export class Terrain {
     // Felder im Shader: saubere Kanten, Saatreihen, Feldraine. aField = Anteil Feld am Boden.
     this.mat.onBeforeCompile = (sh) => {
       sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute float aField; attribute vec4 aTube; attribute vec2 aCity; varying vec3 vWP; varying float vField; varying vec4 vTube; varying vec2 vCity;')
-        .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWP = (modelMatrix * vec4(transformed, 1.0)).xyz; vField = aField; vTube = aTube; vCity = aCity;');
+        .replace('#include <common>', '#include <common>\nattribute float aField; attribute vec4 aTube; varying vec3 vWP; varying float vField; varying vec4 vTube;')
+        .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWP = (modelMatrix * vec4(transformed, 1.0)).xyz; vField = aField; vTube = aTube;');
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', `#include <common>
-varying vec3 vWP; varying float vField; varying vec4 vTube; varying vec2 vCity; float water = 0.0;
+varying vec3 vWP; varying float vField; varying vec4 vTube; uniform sampler2D uLand; uniform vec2 uOrg; uniform float uKnown; float water = 0.0;
 float th(vec2 p){ vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float tn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
   return mix(mix(th(i), th(i+vec2(1,0)), f.x), mix(th(i+vec2(0,1)), th(i+vec2(1,1)), f.x), f.y); }
@@ -110,20 +110,34 @@ vec3 fieldCol(vec2 p){
   vec2 q = vec2(p.x*ca - p.y*sa, p.x*sa + p.y*ca), sz = vec2(210.0, 90.0 + 50.0 * th(reg + 3.1));
   vec2 c = floor(q / sz), l = (fract(q / sz)) * sz;
   float h = th(c + reg * 17.0);
-  vec3 col = h < 0.30 ? ${glsl(0x7f9e48)} : h < 0.48 ? ${glsl(0x92aa50)} : h < 0.64 ? ${glsl(0xcdb35e)} : h < 0.76 ? ${glsl(0xb9a963)} : h < 0.86 ? ${glsl(0x6c9040)} : h < 0.94 ? ${glsl(0x97775a)} : ${glsl(0xd9c449)};
-  if (h > 0.30) { // Saatreihen und Fahrgassen
+  vec3 col = h < 0.30 ? ${glsl(0x7f9e48)} : h < 0.48 ? ${glsl(0x92aa50)} : h < 0.64 ? ${glsl(0x8f6d4b)} : h < 0.76 ? ${glsl(0x7d5d3f)} : h < 0.86 ? ${glsl(0x6c9040)} : h < 0.94 ? ${glsl(0x97775a)} : ${glsl(0xa58660)};
+  if (h > 0.48 && (h < 0.76 || h > 0.86)) { // Saatreihen und Fahrgassen
     float w = fwidth(l.y);
     float row = 0.5 + 0.5 * sin(l.y * 5.2), tram = 1.0 - smoothstep(0.25, 0.45, min(abs(mod(l.y, 18.0) - 8.0), abs(mod(l.y, 18.0) - 10.0)));
     col *= 1.0 - 0.13 * row * (1.0 - smoothstep(0.15, 0.6, w)) - 0.2 * tram * (1.0 - smoothstep(0.4, 1.6, w));
   }
   float e = min(min(l.x, sz.x - l.x), min(l.y, sz.y - l.y));
   return mix(${glsl(0x6d8a40)}, col, smoothstep(1.2, 2.6, e));
+}
+// Acker aus OSM: v = Kartenwert, darin steckt die Richtung der Reihen
+vec3 soil(vec2 p, float v){
+  float id = floor(v * 255.0 + 0.5), a = (id - 180.0) / 75.0 * 3.14159, y = -p.x * sin(a) + p.y * cos(a), h = th(vec2(id, 3.7)), w = fwidth(p.x) + fwidth(p.y);
+  vec3 col = h < 0.3 ? ${glsl(0x8a6544)} : h < 0.6 ? ${glsl(0x755438)} : h < 0.85 ? ${glsl(0x97775a)} : ${glsl(0xa3825a)};
+  float row = 0.5 + 0.5 * sin(y * 5.2), tram = 1.0 - smoothstep(0.25, 0.45, min(abs(mod(y, 18.0) - 8.0), abs(mod(y, 18.0) - 10.0)));
+  return col * (1.0 - 0.2 * row * (1.0 - smoothstep(0.15, 0.6, w)) - 0.18 * tram * (1.0 - smoothstep(0.4, 1.6, w)));
 }`)
         .replace('#include <color_fragment>', `#include <color_fragment>
 if ((abs(vTube.x) < 1.0 && vTube.y > -1.0 && vTube.y < 7.6) || (abs(vTube.z) < 1.0 && vTube.w > -1.0 && vTube.w < 7.6)) discard; // Tunnelroehre
-{ diffuseColor.rgb = mix(diffuseColor.rgb, fieldCol(vWP.xz), smoothstep(0.35, 0.65, vField));
-  water = smoothstep(0.42, 0.58, vCity.y);
-  diffuseColor.rgb = mix(diffuseColor.rgb, ${glsl(0x7d9c4a)}, smoothstep(0.4, 0.6, vCity.x));
+{ float fm = smoothstep(0.35, 0.65, vField);
+  if (uKnown < 0.5) diffuseColor.rgb = mix(diffuseColor.rgb, fieldCol(vWP.xz), fm);
+  else {
+    vec3 L = texture2D(uLand, (vWP.xz - uOrg) / ${CHUNK}.0).rgb;
+    water = smoothstep(0.66, 0.84, L.r) * fm;
+    float wood = 1.0 - smoothstep(0.1, 0.2, abs(L.g - 0.5));
+    diffuseColor.rgb = mix(diffuseColor.rgb, ${glsl(0x8f8b83)}, smoothstep(0.3, 0.42, L.r) * fm);
+    diffuseColor.rgb = mix(diffuseColor.rgb, mix(L.g > 0.9 ? ${glsl(0x7d9c4a)} : ${glsl(0x6f9a3e)}, ${glsl(0x43592c)}, wood), smoothstep(0.2, 0.35, L.g) * fm);
+    diffuseColor.rgb = mix(diffuseColor.rgb, soil(vWP.xz, L.b), smoothstep(0.35, 0.6, L.b) * fm);
+  }
   float n = tn(vWP.xz / 38.0) * 0.55 + tn(vWP.xz / 8.0) * 0.3 + tn(vWP.xz / 1.3) * 0.15;
   diffuseColor.rgb *= mix(vec3(0.84, 0.88, 0.9), vec3(1.14, 1.1, 1.0), n);
   diffuseColor.rgb = mix(diffuseColor.rgb, ${glsl(0x2f5a68)}, water); }`)
@@ -178,14 +192,15 @@ if (water > 0.0) { vec3 V = normalize(vFogW); float fr = 0.12 + 0.88 * pow(1.0 -
   }
 
   // Bodenfarbe je Eckpunkt; Rueckgabe = Feldanteil
-  _colorAt(x, z, h, ny, w, out) {
-    if (this.world.city) { // zwischen den Haeusern: Pflaster und Hinterhofgruen
+  _colorAt(x, z, h, ny, w, out, known) {
+    if (this.world.city) { // zwischen den Haeusern: Pflaster und Hinterhofgruen, sonst Wiese
+      if (!this.world.city.builtUp(x, z)) { out.copy(EMBANK); return 1; }
       const g = fbm(x / 45 + 7, z / 45 - 3, 2);
       out.copy(PAVE).lerp(YARD, Math.min(1, Math.max(0, (g - 0.42) * 6)));
-      return 0;
+      return 1;
     }
     const alt = h + this.world.base, sm = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
-    const forest = Math.max(sm(0.535, 0.57, fbm(x / 900 + 31.7, z / 900 - 12.1, 4)), sm(1350, 1550, alt));
+    const forest = known ? 0 : Math.max(sm(0.535, 0.57, fbm(x / 900 + 31.7, z / 900 - 12.1, 4)), sm(1350, 1550, alt));
     const line = 1900 + fbm(x / 300, z / 300, 3) * 400;
     const rock = Math.max(sm(0.8, 0.68, ny), sm(line - 60, line + 60, alt)), snow = sm(line + 400, line + 600, alt), bank = sm(0.05, 0.5, w);
     out.copy(EMBANK).lerp(FOREST, forest * (1 - bank)).lerp(ROCK, rock * (1 - bank * 0.6)).lerp(SNOW, snow);
@@ -194,7 +209,7 @@ if (water > 0.0) { vec3 V = normalize(vFogW); float fr = 0.12 + 0.88 * pow(1.0 -
 
   _build(cx, cz) {
     const x0 = cx * CHUNK, z0 = cz * CHUNK;
-    const N = RES + 1;
+    const N = RES + 1, land = this.world.land, known = land.known?.(x0 + CHUNK / 2, z0 + CHUNK / 2) || false, map = known ? land.map(x0, z0, CHUNK) : null;
     const H = new Float32Array(N * N), W = new Float32Array(N * N);
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
       const g = this.ground(x0 + i * STEP, z0 + j * STEP);
@@ -205,20 +220,14 @@ if (water > 0.0) { vec3 V = normalize(vFogW); float fr = 0.12 + 0.88 * pow(1.0 -
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
       const k = j * N + i, i0 = Math.max(0, i - 1), i1 = Math.min(RES, i + 1), j0 = Math.max(0, j - 1), j1 = Math.min(RES, j + 1);
       const gx = (H[j * N + i1] - H[j * N + i0]) / ((i1 - i0) * STEP), gz = (H[j1 * N + i] - H[j0 * N + i]) / ((j1 - j0) * STEP);
-      VF[k] = this._colorAt(x0 + i * STEP, z0 + j * STEP, H[k], 1 / Math.hypot(1, gx, gz), W[k], tmp);
+      VF[k] = this._colorAt(x0 + i * STEP, z0 + j * STEP, H[k], 1 / Math.hypot(1, gx, gz), W[k], tmp, known);
       VC[k * 3] = tmp.r; VC[k * 3 + 1] = tmp.g; VC[k * 3 + 2] = tmp.b;
-    }
-    const city = this.world.city, areas = city ? city.areasIn(x0, z0, x0 + CHUNK, z0 + CHUNK) : null;
-    const VP = city ? new Float32Array(N * N * 2) : null, cty = new Float32Array(RES * RES * 6 * 2);
-    if (areas?.length) for (let k = 0; k < N * N; k++) {
-      const a = city.areaAt(areas, x0 + (k % N) * STEP, z0 + Math.floor(k / N) * STEP);
-      if (a) VP[k * 2 + (a.water ? 1 : 0)] = 1;
     }
     let o = 0;
     const vert = (i, j) => {
       const k = j * N + i;
       pos[o * 3] = x0 + i * STEP; pos[o * 3 + 1] = H[k]; pos[o * 3 + 2] = z0 + j * STEP;
-      col[o * 3] = VC[k * 3]; col[o * 3 + 1] = VC[k * 3 + 1]; col[o * 3 + 2] = VC[k * 3 + 2]; if (VP) { cty[o * 2] = VP[k * 2]; cty[o * 2 + 1] = VP[k * 2 + 1]; }
+      col[o * 3] = VC[k * 3]; col[o * 3 + 1] = VC[k * 3 + 1]; col[o * 3 + 2] = VC[k * 3 + 2];
       fld[o++] = VF[k];
     };
     // Tunnel, die diese Kachel schneiden: je Dreieck bis zu zwei Roehren [Querlage/Breite, Hoehe ueber Fahrbahn]
@@ -250,11 +259,13 @@ if (water > 0.0) { vec3 V = normalize(vFogW); float fr = 0.12 + 0.88 * pow(1.0 -
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
     g.setAttribute('aTube', new THREE.BufferAttribute(tube, 4));
-    g.setAttribute('aCity', new THREE.BufferAttribute(cty, 2));
     g.setAttribute('aField', new THREE.BufferAttribute(fld, 1));
     g.computeVertexNormals();
     g.computeBoundingSphere();
-    const mesh = new THREE.Mesh(g, this.mat);
+    const mat = this.mat.clone(), org = new THREE.Vector2(x0, z0), tex = map?.tex || land.none;
+    mat.onBeforeCompile = (sh) => { this.mat.onBeforeCompile(sh); sh.uniforms.uLand = { value: tex }; sh.uniforms.uOrg = { value: org }; sh.uniforms.uKnown = { value: known ? 1 : 0 }; };
+    if (map) mat.addEventListener('dispose', () => tex.dispose());
+    const mesh = new THREE.Mesh(g, mat), city = this.world.city;
     mesh.matrixAutoUpdate = false;
     mesh.receiveShadow = true;
     const grp = new THREE.Group();
@@ -286,17 +297,17 @@ if (water > 0.0) { vec3 V = normalize(vFogW); float fr = 0.12 + 0.88 * pow(1.0 -
     if (city) { // Parkbaeume und einzeln kartierte Strassenbaeume
       const leaf = () => new THREE.Color().setHSL(0.2 + rand() * 0.09, 0.44, 0.29 + rand() * 0.09);
       const clear = (x, z, pad) => { let ok = !city.inBuilding(x, z); if (ok) net.forEachSeg(x, z, 14, (r, i) => { if (ok && !r.tunnel && net._proj(r, i, x, z).d2 < (r.hw + pad) ** 2) ok = false; }); return ok; };
-      if (areas.length) for (let tz = 0; tz < CHUNK; tz += 15) for (let tx = 0; tx < CHUNK; tx += 15) {
-        const x = x0 + tx + rand() * 15, z = z0 + tz + rand() * 15, r = rand(), a = city.areaAt(areas, x, z);
-        if (a && !a.water && !a.pitch && r < (a.wood ? 0.85 : 0.33) && clear(x, z, 4)) addTree(x, z, leafs, 0.8 + rand() * 0.7, leaf(), 2);
+      if (map) for (let tz = 0; tz < CHUNK; tz += 15) for (let tx = 0; tx < CHUNK; tx += 15) {
+        const x = x0 + tx + rand() * 15, z = z0 + tz + rand() * 15, r = rand(), a = map.at(x, z);
+        if (r < (a === 'wood' ? 0.85 : a === 'park' ? 0.33 : 0) && clear(x, z, 4)) addTree(x, z, leafs, 0.8 + rand() * 0.7, leaf(), 2);
       }
       for (let i = Math.floor(x0 / 64); i < (x0 + CHUNK) / 64; i++) for (let j = Math.floor(z0 / 64); j < (z0 + CHUNK) / 64; j++)
         for (const [x, z] of city.trees.get(i + ',' + j) || []) if (clear(x, z, 0.8)) addTree(x, z, leafs, 0.65 + rand() * 0.35, leaf(), 2);
     }
     if (!city) for (let tz = 0; tz < CHUNK; tz += TS) for (let tx = 0; tx < CHUNK; tx += TS) {
       const x = x0 + tx + rand() * TS, z = z0 + tz + rand() * TS;
-      const forest = fbm(x / 900 + 31.7, z / 900 - 12.1, 4);
-      const pr = forest > 0.56 ? 0.85 : forest > 0.5 ? 0.25 : 0.03;
+      const a = map?.at(x, z), forest = known ? (a === 'wood' ? 0.6 : 0) : fbm(x / 900 + 31.7, z / 900 - 12.1, 4);
+      const pr = known ? { wood: 0.85, park: 0.25, wohnen: 0.12, wiese: 0.012 }[a] ?? (a ? 0 : 0.03) : forest > 0.56 ? 0.85 : forest > 0.5 ? 0.25 : 0.03;
       if (rand() > pr) continue;
       const mix = fbm(x / 400 - 7.3, z / 400 + 3.1, 2);
       const leafy = forest < 0.56 ? rand() < 0.85 : rand() < mix - 0.15;
@@ -323,7 +334,14 @@ if (water > 0.0) { vec3 V = normalize(vFogW); float fr = 0.12 + 0.88 * pow(1.0 -
 
     const houses = [];
     let church = null;
-    if (!city && hash2(cx * 7 + 3, cz * 11 + 5) < 0.16) {
+    // Haeuser nur in Wohngebieten der Karte, zwei Etagen
+    if (!city && map) for (let k = 0; k < 500 && houses.length < 45; k++) {
+      const x = x0 + rand() * CHUNK, z = z0 + rand() * CHUNK;
+      if (map.at(x, z) !== 'wohnen' || houses.some((h) => (h.x - x) ** 2 + (h.z - z) ** 2 < 19 * 19)) continue;
+      let ok = true; net.forEachSeg(x, z, 45, (r, i) => { if (ok && net._proj(r, i, x, z).d2 < (r.hw + 22) ** 2) ok = false; });
+      if (ok) houses.push({ x, z, y: this.ground(x, z).h - 0.5, w: 7 + rand() * 4, d: 9 + rand() * 4, h: 6.2, yaw: hash2(Math.floor(x / 130), Math.floor(z / 130)) * 3.14 + (rand() < 0.4 ? Math.PI / 2 : 0) });
+    }
+    if (!city && !known && hash2(cx * 7 + 3, cz * 11 + 5) < 0.16) {
       const vx = x0 + 120 + rand() * 270, vz = z0 + 120 + rand() * 270;
       let nearRoad = false;
       this.world.network.forEachSeg(vx, vz, 130, () => { nearRoad = true; });
@@ -395,7 +413,7 @@ if (water > 0.0) { vec3 V = normalize(vFogW); float fr = 0.12 + 0.88 * pow(1.0 -
       const gr = this.ground(x, z);
       let nearRoad = false;
       this.world.network.forEachSeg(x, z, 150, () => { nearRoad = true; });
-      const forest = fbm(x / 900 + 31.7, z / 900 - 12.1, 4);
+      const forest = known ? (/wood|wohnen|water|pflaster/.test(map?.at(x, z)) ? 1 : 0) : fbm(x / 900 + 31.7, z / 900 - 12.1, 4);
       if (!nearRoad && forest < 0.5 && gr.h + this.world.base < 1300) {
         const t = new THREE.Group();
         t.position.set(x, gr.h - 1, z);
@@ -425,7 +443,7 @@ if (water > 0.0) { vec3 V = normalize(vFogW); float fr = 0.12 + 0.88 * pow(1.0 -
     const c = this.chunks.get(k);
     if (!c) return;
     this.group.remove(c.grp);
-    c.mesh.geometry.dispose();
+    c.mesh.geometry.dispose(); c.mesh.material.dispose();
     c.grp.traverse((m) => { if (m.isInstancedMesh) m.dispose(); });
     this.chunks.delete(k);
     this.rotors = this.rotors.filter((r) => !c.rotors.includes(r));

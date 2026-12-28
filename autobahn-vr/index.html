@@ -28,7 +28,7 @@
   button small { color: var(--mut); }
   #navi { position: absolute; right: 14px; bottom: 28px; pointer-events: none !important; }
   #navi canvas { display: block; width: min(230px, 34vw); height: auto; border-radius: 14px; box-shadow: 0 6px 24px rgba(0,0,0,0.45); }
-  #dest { position: absolute; top: 60px; right: 12px; width: min(380px, 94vw); padding: 14px 16px; }
+  #dest, #setup { position: absolute; top: 60px; right: 12px; width: min(380px, 94vw); padding: 14px 16px; }
   #dest input { width: 100%; margin-bottom: 8px; }
   button { cursor: pointer; }
   .btn { background: #2d2750; color: var(--tx); border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; padding: 8px 12px; font-size: 14px; }
@@ -131,6 +131,14 @@
   <div id="hud"></div>
   <div id="navi"></div>
   <div id="msg"></div>
+  <form id="setup" class="card" hidden>
+    <label class="row">Motorrad <select id="set-bike"></select></label>
+    <label class="row">Lackierung <select id="set-livery"></select></label>
+    <label class="row">Tageszeit <select id="set-palette"></select></label>
+    <label class="row">Grafik <select id="set-gfx"></select></label>
+    <button class="btn" type="submit">Übernehmen</button>
+    <button class="btn" type="button" id="set-close">Schließen</button>
+  </form>
   <form id="dest" class="card" hidden>
     <input type="text" id="dest-q" placeholder="Ziel: Straße Hausnummer, Ort" autocomplete="off">
     <button class="btn" type="submit">Suchen</button>
@@ -140,6 +148,7 @@
   </form>
   <div class="topbar">
     <button class="btn" id="btn-navi">Navi</button>
+    <button class="btn" id="btn-setup">Motorrad &amp; Grafik</button>
     <button class="btn" id="btn-help">Steuerung</button>
     <button class="btn" id="btn-menu">Menü</button>
     <button id="vr" hidden>In VR fahren</button>
@@ -160,7 +169,7 @@
         <tr><td>Gamepad</td><td>RT Gas · LT Bremse · linker Stick lenken · Y Kamera · X zurück · RB/LB schalten</td></tr>
         <tr><td>VR – Lenker</td><td>Beide Griff-Tasten halten = Lenker greifen (Haltung beim Greifen = geradeaus). <b>Langsam (unter ca. 25 km/h) wie Fahrrad:</b> Lenker nach rechts drehen → Rechtskurve. <b>Schneller mit Gegenlenken:</b> rechten Griff nach vorne drücken → Bike kippt nach rechts → Rechtskurve, Druck halten hält die Schräglage, Lenker gerade richtet auf. Rechte Hand tiefer nehmen hilft mit. Rechte Hand nach hinten drehen = Gas (oder rechter Trigger), linker Trigger = Bremse.</td></tr>
         <tr><td>VR – Stick</td><td>Linker Stick lenken · rechter Trigger Gas · linker Trigger Bremse</td></tr>
-        <tr><td>VR – Tasten</td><td><b>Y oder Stick drücken = Menü</b> (Ort, Adresse, Navi-Ziel, Motorrad, Kamera, Schaltung …) · B = zurück / Neustart · A/X = Ansicht zentrieren, bei Handschaltung A = hoch, X = runter (am Lenker auch Stick hoch/runter)</td></tr>
+        <tr><td>VR – Tasten</td><td><b>Y oder Stick drücken = Menü</b> (Motorrad, Grafik, Ort, Adresse, Navi-Ziel, Kamera, Schaltung …) · B = zurück / Neustart · A/X = Ansicht zentrieren, bei Handschaltung A = hoch, X = runter (am Lenker auch Stick hoch/runter)</td></tr>
       </table>
     </div>
   </div>

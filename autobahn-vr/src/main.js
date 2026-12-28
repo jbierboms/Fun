@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { Projection, clamp, damp } from './util.js';
 import { Elevation } from './elevation.js';
-import { fetchWays, tileKey, tileBBox, TILE as TILE_HWY, CITY_TILE, searchPlace } from './osm.js';
+import { LAND_TILE, fetchWays, tileKey, tileBBox, TILE as TILE_HWY, CITY_TILE, searchPlace } from './osm.js';
 import { RoadNetwork, makeRoadMaterial } from './roads.js';
 import { Terrain } from './terrain.js';
 import { Sky, PALETTES } from './sky.js';
@@ -19,6 +19,8 @@ import { Race, buildRoute, bestTime } from './race.js';
 import { circuitSource, buildDecor } from './circuits.js';
 import { City } from './city.js';
 import { Navi } from './nav.js';
+import { Land } from './land.js';
+import { Signs } from './signs.js';
 import { VrMenu, LoadScene } from './vrmenu.js';
 import { PLACES, CITIES, TRACKS } from './tracks.js';
 import { formatTime } from './util.js';
@@ -232,10 +234,11 @@ function setupVrMenu() {
     { keys: [['⌫', () => { find.text = find.text.slice(0, -1); }], ['Leer', () => { find.text += ' '; }], ['Suchen', search], ['Zurück', () => menu.go(find.back)]] },
   ];
   menu.pages.hits = () => [...find.hits.map((r) => ({ label: r.name, sub: r.sub, run: () => find.done(r) })), { label: 'Andere Suche', run: () => menu.go('find') }];
-  menu.titles = { main: 'Pause', trip: 'Neue Fahrt', find: 'Adresse eingeben', hits: 'Treffer' };
+  menu.titles = { main: 'Pause', trip: 'Neue Fahrt', find: 'Adresse eingeben', hits: 'Treffer', garage: 'Motorrad und Grafik' };
   menu.pages.main = () => [
     { label: 'Weiterfahren', go: true, run: resume },
-    { label: 'Neue Fahrt: Ort, Strecke, Motorrad …', run: () => { S = { ...settings }; menu.go('trip'); } },
+    { label: 'Motorrad und Grafik …', run: () => { S = { ...settings }; menu.go('garage'); } },
+    { label: 'Neue Fahrt: Ort, Strecke …', run: () => { S = { ...settings }; menu.go('trip'); } },
     G?.navi.dest ? { label: 'Navi beenden', sub: 'Ziel: ' + G.navi.dest.name, run: () => { G.navi.clear(); resume(); } }
       : { label: 'Navi: Ziel eingeben …', run: () => openFind('main', (r) => { setDest(r); resume(); }) },
     { label: G?.race ? 'Rennen neu starten' : 'Zurück auf die Straße', run: () => { if (G.race) { G.race.reset(); G.traffic.clear(); } else respawnFree(G.world, G.bike); resume(); } },
@@ -249,6 +252,17 @@ function setupVrMenu() {
   ];
   const draft = (key, list) => cyc(() => S[key], (v) => { S[key] = v; }, list);
   const names = (l) => l.map((p) => [p.id, p.name]);
+  const looks = () => [
+    { label: 'Motorrad', ...draft('bike', () => Object.entries(SPECS).map(([k, b]) => [k, b.label])) },
+    { label: 'Lackierung', ...draft('livery', () => Object.entries(LIVERIES).map(([k, l]) => [k, l.label])) },
+    { label: 'Tageszeit', ...draft('palette', () => Object.entries(PALETTES).map(([k, p]) => [k, p.label])) },
+    { label: 'Grafik', ...draft('gfx', () => [['niedrig', 'niedrig'], ['mittel', 'mittel'], ['hoch', 'hoch']]) },
+  ];
+  // waehrend der Fahrt umbauen, es geht an derselben Stelle weiter
+  menu.pages.garage = () => [...looks(),
+    { label: 'Übernehmen', sub: G?.race ? 'Rennen beginnt von vorn' : 'Weiter an derselben Stelle', go: true, run: () => { menu.close(); rebuild(S); } },
+    { label: 'Zurück', run: () => menu.go('main') },
+  ];
   menu.pages.trip = () => {
     const where = S.mode === 'race' ? ['Strecke', 'track', () => names(TRACKS)]
       : S.mode === 'city' ? ['Stadt', 'city', () => [...names(CITIES), ...(S.customCity ? [['custom', S.customCity.name]] : [])]]
@@ -257,10 +271,7 @@ function setupVrMenu() {
       { label: 'Modus', ...draft('mode', () => [['free', 'Autobahn frei'], ['city', 'Stadt frei'], ['race', 'Zeitrennen']]) },
       { label: where[0], ...draft(where[1], where[2]) },
       ...(S.mode === 'race' ? [] : [{ label: 'Adresse suchen …', run: () => openFind('trip', (r) => { pickPlace(S, r); menu.go('trip'); }) }]),
-      { label: 'Motorrad', ...draft('bike', () => Object.entries(SPECS).map(([k, b]) => [k, b.label])) },
-      { label: 'Lackierung', ...draft('livery', () => Object.entries(LIVERIES).map(([k, l]) => [k, l.label])) },
-      { label: 'Tageszeit', ...draft('palette', () => Object.entries(PALETTES).map(([k, p]) => [k, p.label])) },
-      { label: 'Grafik', ...draft('gfx', () => [['niedrig', 'niedrig'], ['mittel', 'mittel'], ['hoch', 'hoch']]) },
+      ...looks(),
       ...(S.mode === 'city' ? [{ label: 'Parkende Autos', ...draft('parked', () => [['keine', 'keine'], ['wenig', 'wenige'], ['viele', 'viele']]) }] : []),
       { label: 'Verkehr', ...draft('traffic', () => [[true, 'an'], [false, 'aus']]) },
       { label: 'Losfahren', go: true, run: () => { Object.assign(settings, S); save(); menu.close(); launch(); } },
@@ -286,11 +297,21 @@ function applyGearbox() {
 }
 
 // Fahrt starten; bei Fehlern im Headset zurueck ins Menue statt in eine Sackgasse
-function launch() {
-  return start().catch((e) => {
+function launch(at = null) {
+  return start(at).catch((e) => {
     console.error(e); status('Fehler: ' + e.message, true); $('start').disabled = false;
     if (R?.renderer.xr.isPresenting) { R.menu.note = 'Fehler: ' + e.message; R.menu.open(R.load.offset, R.load.camera, 'trip'); }
   });
+}
+
+// Motorrad, Lack, Tageszeit oder Grafik wechseln und an derselben Stelle weiterfahren
+function rebuild(next) {
+  const keys = ['bike', 'livery', 'palette', 'gfx'];
+  if (keys.every((k) => next[k] === settings[k])) { R.resume(); return null; }
+  for (const k of keys) settings[k] = next[k];
+  save();
+  const { bike, world, navi, muted, race } = G, p = world.proj.toLatLon(bike.pos.x, bike.pos.z);
+  return launch(race ? { muted } : { lat: p.lat, lon: p.lon, alt: bike.pos.y + world.base, yaw: bike.yaw, dest: navi.dest, muted });
 }
 
 function teardown() {
@@ -307,7 +328,7 @@ function teardown() {
   R.renderer.renderLists.dispose();
 }
 
-async function start() {
+async function start(at = null) {
   $('start').disabled = true;
   if (!R) setupRenderer();
   if (G) teardown();
@@ -330,6 +351,10 @@ async function start() {
     if (p.circuit) { mock = circuitSource(p.circuit); origin = mock.origin; }
     else { origin = { lat: p.lat, lon: p.lon, street: p.street }; mock = mock || !!p.mock; }
   }
+
+  if (at?.lat && !mock) origin = { lat: at.lat, lon: at.lon };
+  if (!renderer.xr.isPresenting) renderer.setPixelRatio(settings.gfx === 'niedrig' ? 1 : Math.min(devicePixelRatio, 2));
+  renderer.xr.setFoveation({ niedrig: 1, mittel: 0.5, hoch: 0.2 }[settings.gfx] ?? 0.5);
 
   // Renderer / Szene
   const scene = new THREE.Scene();
@@ -379,7 +404,9 @@ async function start() {
     proj, elev, base, scene, mats, pal, gfx: settings.gfx, mock: !!mock, parked: settings.parked,
     rawHeight: (x, z) => { const g = proj.toLatLon(x, z); return elev.at(g.lat, g.lon) - base; },
   };
+  world.land = new Land(world);
   if (cityMode) world.city = new City(world);
+  world.signs = new Signs(world);
   world.network = new RoadNetwork(world);
   world.terrain = new Terrain(world);
   const scenery = new Scenery(scene, base);
@@ -416,8 +443,9 @@ async function start() {
         if (s <= n) await elev.ensure(s - 0.003, w - 0.003, n + 0.003, e + 0.003);
         if (live.dead) return;
         const known = world.network.roads.length;
-        const bbox = await sliced(world.network.addWaysSteps(cityMode ? ways.filter((e) => e.type === 'way' && e.tags?.highway) : ways));
+        const bbox = await sliced(world.network.addWaysSteps(cityMode ? ways.filter((e) => e.type === 'way' && e.tags?.highway && e.tags.area !== 'yes') : ways));
         if (world.city) await sliced(world.city.addSteps(ways, world.network.roads.slice(known)));
+        if (!mock.elements) await sliced(world.signs.addSteps(world.network.roads.slice(known), ways));
         if (live.dead) return;
         world.terrain.invalidate(bbox);
         entry.state = 'done';
@@ -451,6 +479,28 @@ async function start() {
     });
     for (const k of keys) if (!tiles.has(k) && !queue.includes(k)) queue.push(k);
     pump();
+  };
+
+  // Autobahn: Bodenflaechen in eigenen Kacheln nachladen; bis dahin (oder ohne Netz) gilt die erfundene Landschaft
+  if (!cityMode && !mock.elements) world.land.tiles = new Map();
+  let landBusy = false;
+  const landKey = (x, z) => { const g = proj.toLatLon(x, z); return tileKey(g.lat, g.lon, LAND_TILE); };
+  world.land.known = (x, z) => !world.land.tiles ? cityMode : world.land.tiles.get(mock ? 'mock' : landKey(x, z)) === true;
+  const wantLand = async (x, z) => {
+    if (!world.land.tiles || landBusy || live.dead) return;
+    const R = 2700, keys = mock ? ['mock'] : [...new Set([0, -R, R].flatMap((a) => [0, -R, R].map((b) => landKey(x + a, z + b))))], k = keys.find((q) => !world.land.tiles.has(q));
+    if (!k) return;
+    landBusy = true; world.land.tiles.set(k, 'laedt');
+    try {
+      const bb = mock ? null : tileBBox(k, LAND_TILE);
+      const els = await fetchWays(bb || {}, { mock, land: true });
+      if (live.dead) return;
+      await sliced(world.land.addSteps(els));
+      world.land.tiles.set(k, true);
+      const a = bb ? proj.toLocal(bb.n, bb.w) : { x: -1e5, z: -1e5 }, b = bb ? proj.toLocal(bb.s, bb.e) : { x: 1e5, z: 1e5 };
+      world.terrain.invalidate({ minX: a.x, maxX: b.x, minZ: a.z, maxZ: b.z });
+    } catch (e) { console.warn('Bodenflaechen fehlen', k, e.message); setTimeout(() => world.land.tiles.delete(k), 60000); }
+    landBusy = false;
   };
 
   // Motorrad
@@ -502,6 +552,12 @@ async function start() {
     }
   }
 
+  if (at?.lat && !race) {
+    const p = proj.toLocal(at.lat, at.lon);
+    bike.placeAt(p.x, at.alt - base, p.z, at.yaw);
+    respawnFree(world, bike);
+  }
+
   if (mock.elements) buildDecor(world, mock);
 
   // Gelaende vorbauen
@@ -528,13 +584,22 @@ async function start() {
   $('ingame').hidden = false;
   document.body.classList.add('playing');
   audio.start();
-  hud.message(race ? race.track.name : 'Freie Fahrt', race ? 'Mach dich bereit' : 'W/↑ Gas · A/D lenken · S Bremse', 3);
+  if (at?.muted) { G.muted = true; audio.setMuted(true); }
+  if (at?.dest) setDest(at.dest);
+  else hud.message(race ? race.track.name : 'Freie Fahrt', race ? 'Mach dich bereit' : 'W/↑ Gas · A/D lenken · S Bremse', 3);
 
   $('btn-menu').onclick = () => location.reload();
   $('btn-help').onclick = () => { $('help').hidden = !$('help').hidden; };
   $('help').onclick = () => { $('help').hidden = true; };
   const destBox = (open) => { $('dest').hidden = !open; $('dest-stop').hidden = !navi.dest; if (open) { $('dest-q').value = ''; $('dest-results').textContent = ''; $('dest-q').focus(); } else $('dest-q').blur(); };
   $('btn-navi').onclick = () => destBox($('dest').hidden);
+  const setBox = (open) => {
+    $('setup').hidden = !open;
+    if (open) for (const k of ['bike', 'livery', 'palette', 'gfx']) { $('set-' + k).innerHTML = $(k).innerHTML; $('set-' + k).value = settings[k]; }
+  };
+  $('btn-setup').onclick = () => setBox($('setup').hidden);
+  $('set-close').onclick = () => setBox(false);
+  $('setup').onsubmit = (e) => { e.preventDefault(); setBox(false); rebuild(Object.fromEntries(['bike', 'livery', 'palette', 'gfx'].map((k) => [k, $('set-' + k).value]))); };
   $('dest-close').onclick = () => destBox(false);
   $('dest-stop').onclick = () => { navi.clear(); destBox(false); };
   $('dest-q').onkeydown = (e) => { if (e.key === 'Escape') destBox(false); };
@@ -657,6 +722,7 @@ async function start() {
     sky.follow(bike.pos, bike.forward);
 
     live.drive(xr ? 2.5 : 5);
+    world.signs.update(dt, bike.pos.x, bike.pos.z, renderer);
     world.city?.update(bike.pos.x, bike.pos.z, xr ? 2 : 4);
 
     // Nachladen
@@ -665,6 +731,7 @@ async function start() {
       tileCheck = 1.5;
       const ll = world.proj.toLatLon(bike.pos.x, bike.pos.z);
       want(ll.lat, ll.lon, 1);
+      wantLand(bike.pos.x, bike.pos.z);
     }
     world.terrain.update(bike.pos.x, bike.pos.z, xr ? 1 : 2);
 

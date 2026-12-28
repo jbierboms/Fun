@@ -2,6 +2,7 @@
 // Alles wird in kleinen Haeppchen gebaut (Generatoren), damit in VR nichts stockt.
 import * as THREE from 'three';
 import { hash2 } from './util.js';
+import { area2, bboxOf, inRing, ringsOf } from './land.js';
 import { colored, mergeColored } from './style.js';
 import { parkedGeo, CAR_COLORS } from './traffic.js';
 
@@ -16,19 +17,6 @@ const OFFICE = [0x9aa6b0, 0xb4bac0, 0x7f8c98, 0xc7c4ba].map(C);
 const TILE_ROOF = [0xa4502f, 0x8f4630, 0xb0603f, 0x5b4a45, 0x4a4d56].map(C);
 const FLAT_ROOF = [0x8b8781, 0x77756f, 0x9c968c, 0x6b7258].map(C);
 
-export function inRing(R, x, z) {
-  let c = false;
-  for (let i = 0, j = R.length - 1; i < R.length; j = i++) {
-    const a = R[i], b = R[j];
-    if (a[1] > z !== b[1] > z && x < ((b[0] - a[0]) * (z - a[1])) / (b[1] - a[1]) + a[0]) c = !c;
-  }
-  return c;
-}
-const bboxOf = (R) => {
-  let a = Infinity, b = -Infinity, c = Infinity, d = -Infinity;
-  for (const [x, z] of R) { a = Math.min(a, x); b = Math.max(b, x); c = Math.min(c, z); d = Math.max(d, z); }
-  return { minX: a, maxX: b, minZ: c, maxZ: d };
-};
 const SKIP = /^(construction|proposed|planned|ruins|collapsed|demolished|roof|no|entrance|underpass_entrance)$/;
 const STONE = [0xd9ceb4, 0xc9bda3, 0xe6dfcf, 0xb79c80, 0xa9563f, 0xd8d3c8].map(C);
 const COPPER = C(0x6f9f8c), SLATE = C(0x4c5059), DARK = C(0x23262b), CLOCK = C(0xf2ecd8), LAWN = C(0x4f7d33);
@@ -66,25 +54,7 @@ function half(R, lat, s) {
   });
   return out;
 }
-const area2 = (R) => { let s = 0; for (let i = 0, j = R.length - 1; i < R.length; j = i++) s += R[j][0] * R[i][1] - R[i][0] * R[j][1]; return s / 2; };
 
-// Teilstuecke einer Relation zu geschlossenen Ringen verbinden
-function assemble(parts) {
-  const rings = [], open = parts.filter((p) => p.length > 1).map((p) => p.slice()), same = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.05;
-  while (open.length) {
-    const r = open.pop();
-    for (let grow = true; grow && !same(r[0], r[r.length - 1]);) {
-      grow = false;
-      for (let i = 0; i < open.length; i++) {
-        const p = open[i], e = r[r.length - 1];
-        if (same(p[0], e)) r.push(...p.slice(1)); else if (same(p[p.length - 1], e)) r.push(...p.reverse().slice(1)); else continue;
-        open.splice(i, 1); grow = true; break;
-      }
-    }
-    if (r.length > 3) rings.push(r); // nicht schliessende Ringe (Kartenrand) werden gerade geschlossen
-  }
-  return rings;
-}
 
 const inB = (b, x, z) => inRing(b.R, x, z) && !b.holes.some((h) => inRing(h, x, z));
 const ngon = (x, z, r, n = 12) => Array.from({ length: n }, (_, i) => [x + Math.cos((i / n) * 6.28319) * r, z + Math.sin((i / n) * 6.28319) * r]);
@@ -95,7 +65,6 @@ export class City {
     this.seen = new Set();
     this.parked = { keine: 0, wenig: 0.22, viele: 1 }[world.parked] ?? 0.22;
     this.grid = new Map(); // Kollision
-    this.areas = []; // {rings, bbox, water}
     this.trees = new Map(); // 'cx,cz' (64 m) -> [[x, z]]
     this.jobs = [];
     this.meshes = []; // {m, x, z, near}
@@ -155,16 +124,6 @@ totalEmissiveRadiance += winGlow;`);
     this.carGeo = [parkedGeo(true), parkedGeo()]; this.carMat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, metalness: 0.15, roughness: 0.4 });
   }
 
-  // -> [{R, holes}]
-  _rings(el) {
-    const pt = (g) => { const p = this.world.proj.toLocal(g.lat, g.lon); return [p.x, p.z]; };
-    if (el.type === 'way') return el.geometry?.length > 3 ? [{ R: el.geometry.filter(Boolean).map(pt), holes: [] }] : [];
-    const get = (inner) => assemble((el.members || []).filter((m) => m.type === 'way' && (m.role === 'inner') === inner && m.geometry).map((m) => m.geometry.filter(Boolean).map(pt)));
-    const outer = get(false).map((R) => ({ R, holes: [] }));
-    for (const h of get(true)) (outer.find((o) => inRing(o.R, h[0][0], h[0][1])) || { holes: [] }).holes.push(h);
-    return outer;
-  }
-
   // doppelte und fast kollineare Punkte weg, einheitlicher Umlaufsinn (sign)
   _clean(R, sign) {
     R = R.filter((p, i) => i === 0 || Math.hypot(p[0] - R[i - 1][0], p[1] - R[i - 1][1]) > 0.15);
@@ -182,7 +141,7 @@ totalEmissiveRadiance += winGlow;`);
     let n = 0;
     for (const el of elements) {
       const t = el.tags || {};
-      if (t.highway && !t.building) continue;
+      if (t.highway && !t.building && t.highway !== 'pedestrian') continue;
       const id = el.type + el.id;
       if (this.seen.has(id)) continue;
       this.seen.add(id);
@@ -195,10 +154,10 @@ totalEmissiveRadiance += winGlow;`);
         this.trees.get(k).push([p.x, p.z]);
         continue;
       }
-      const type = t.building || t['building:part'], rings = this._rings(el);
+      const type = t.building || t['building:part'], rings = ringsOf(el, this.world.proj);
       if (!rings.length) continue;
       if (!type && !t.man_made) {
-        this.areas.push({ rings: rings.map((o) => o.R), holes: rings.flatMap((o) => o.holes), bbox: bboxOf(rings.flatMap((o) => o.R)), water: t.natural === 'water', wood: t.natural === 'wood' || t.landuse === 'forest', pitch: t.leisure === 'pitch' || t.landuse === 'grass' || t.landuse === 'meadow' });
+        this.world.land.add(el);
         continue;
       }
       // nur was wirklich als Gebaeude ueber der Erde steht
@@ -216,7 +175,7 @@ totalEmissiveRadiance += winGlow;`);
     for (const p of parts) {
       const cx = p.R.reduce((s, q) => s + q[0], 0) / p.R.length, cz = p.R.reduce((s, q) => s + q[1], 0) / p.R.length;
       const o = this._at(cx, cz).find((b) => b.R && !b.part && inB(b, cx, cz)) || this._at(p.R[0][0], p.R[0][1]).find((b) => b.R && !b.part && inB(b, ...p.R[0]));
-      p.part = true;
+      p.part = true; p.parent = o;
       if (o) {
         if (!p.base) o.covered = (o.covered || 0) + p.A;
         for (const k of ['building', 'amenity', 'religion', 'building:colour', 'building:material', 'roof:colour', 'roof:material']) if (o.t[k] && !p.t[k]) p.t = { ...p.t, [k]: o.t[k] };
@@ -270,16 +229,10 @@ totalEmissiveRadiance += winGlow;`);
     return null;
   }
 
-  // Flaechenart an (x, z); list = vorab gefilterte Flaechen
-  areasIn(x0, z0, x1, z1) { return this.areas.filter((a) => a.bbox.maxX > x0 && a.bbox.minX < x1 && a.bbox.maxZ > z0 && a.bbox.minZ < z1); }
-  areaAt(list, x, z) {
-    let hit = null;
-    for (const a of list) {
-      const b = a.bbox;
-      if (x < b.minX || x > b.maxX || z < b.minZ || z > b.maxZ) continue;
-      for (const R of a.rings) if (inRing(R, x, z) && !a.holes.some((h) => inRing(h, x, z))) { if (a.water) return a; hit = a; break; }
-    }
-    return hit;
+  // Steht in der Naehe etwas? (Hof und Pflaster statt Wiese)
+  builtUp(x, z) {
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) if (this._at(x + i * GRID, z + j * GRID).some((b) => b.R)) return true;
+    return false;
   }
 
   * _cell(list, X, Z) {
@@ -321,7 +274,9 @@ totalEmissiveRadiance += winGlow;`);
       const { R, holes, t, A, h } = b, m = R.length, type = t.building || t['building:part'] || '';
       const cx = (b.bbox.minX + b.bbox.maxX) / 2, cz = (b.bbox.minZ + b.bbox.maxZ) / 2, rad = Math.max(b.bbox.maxX - b.bbox.minX, b.bbox.maxZ - b.bbox.minZ) / 2;
       let lo = Infinity, hi = -Infinity;
-      for (let i = 0; i < m; i += Math.max(1, Math.floor(m / 6))) { const g = this.world.terrain.ground(R[i][0], R[i][1]).h; lo = Math.min(lo, g); hi = Math.max(hi, g); }
+      // Teile eines Gebaeudes stehen auf derselben Hoehe wie das ganze
+      const G = b.parent?.R || R;
+      for (let i = 0; i < G.length; i += Math.max(1, Math.floor(G.length / 6))) { const g = this.world.terrain.ground(G[i][0], G[i][1]).h; lo = Math.min(lo, g); hi = Math.max(hi, g); }
       const wallTag = tagColor(t['building:colour'], t['building:material']), roofTag = tagColor(t['roof:colour'], t['roof:material']);
       // --- Schornstein, Turm, Wasserturm, Obelisk ---
       if (b.mast) {
@@ -336,17 +291,17 @@ totalEmissiveRadiance += winGlow;`);
       // Strasse fuehrt hindurch (Torbogen, Ueberbauung): nicht als Hindernis werten
       net.forEachSeg(cx, cz, Math.min(rad, 120), (r, i) => { if (!b.open && !r.tunnel && inB(b, (r.x[i] + r.x[i + 1]) / 2, (r.z[i] + r.z[i + 1]) / 2)) b.open = true; });
       const small = /^(garage|garages|shed|hut|carport|kiosk|greenhouse|glasshouse|service|toilets)$/.test(type) || (A < 35 && !b.part);
-      const house = /^(house|detached|semidetached_house|terrace|bungalow|villa|farm)$/.test(type) || (type === 'yes' && A < 130);
       const worship = /^(church|cathedral|chapel|basilica|mosque|synagogue|temple|shrine|minster)$/.test(type) || t.amenity === 'place_of_worship';
       const domed = worship && (/^(mosque|synagogue|temple)$/.test(type) || /^(muslim|jewish|hindu|sikh)$/.test(t.religion || ''));
       const box = worship || /^(townhall|stadium)$/.test(t.amenity || type) || type === 'stadium' ? obb(R) : null;
       const chapel = type === 'chapel' || A < 160, church = worship && !b.part && !!box, civic = !b.part && box && t.amenity === 'townhall';
       // --- Hoehe ---
-      const lv = parseFloat(t['building:levels']), tagH = meters(t.height), rlv = parseFloat(t['roof:levels']) || 0;
-      let H = tagH || (lv ? lv * FLOOR + 0.8 : small ? 2.8 : house ? 6.4 : /^(industrial|warehouse|retail|supermarket|hangar)$/.test(type) ? 7 + h * 3 : 11 + Math.floor(h * 4) * FLOOR);
+      const lv = parseFloat(t['building:levels']) || parseFloat(t['building:levels:aboveground']) || 0, tagH = meters(t.height) || meters(t['building:height']) || meters(t.est_height), rlv = parseFloat(t['roof:levels']) || 0;
+      let H = tagH || (lv ? lv * FLOOR + 0.8 : small ? 2.8 : 2 * FLOOR + 0.8); // keine Angabe in OSM: zwei Etagen
       if (church) { const w = box.w * 2; H = chapel ? Math.max(4, Math.min(7, w * 0.6)) : Math.max(8, Math.min(20, tagH && tagH < 25 ? tagH * 0.75 : w * 0.62)); }
       H = Math.max(b.base ? b.base + 0.3 : 2.4, Math.min(H, 830));
-      const y0 = hi, bot = b.base ? y0 + b.base : lo - 2.5, foot = y0 + (b.base || 0);
+      // Hoehe zaehlt ab dem tiefsten Punkt am Haus; am Hang darf unten etwas verschwinden
+      const y0 = Math.min(hi, lo + 1, Math.max(lo, lo + H - 2.4)), bot = b.base ? y0 + b.base : lo - 2.5, foot = y0 + (b.base || 0);
       const office = !worship && ((H > 34 && !b.part) || /^(office|commercial|retail|industrial|hospital|government|train_station|supermarket)$/.test(type) || t['building:material'] === 'glass');
       const pal = worship ? STONE : office ? OFFICE : WALLS, k = wallTag || pal[Math.floor(h * 977) % pal.length].clone().multiplyScalar(0.92 + 0.16 * hash2(h * 1e6, 3));
       const sd = worship ? 9 + h * 0.9 : ((Math.floor(h * 31) + (office ? 0.55 : 0.05) + 0.4 * hash2(h * 1e6, 9)) / 8) % 4;

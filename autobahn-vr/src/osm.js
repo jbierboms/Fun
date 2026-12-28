@@ -1,5 +1,5 @@
 // OSM-Autobahndaten ueber die Overpass-API (mit Cache im Browser).
-import { buildMockCity, buildMockElements } from './mock.js';
+import { buildMockCity, buildMockElements, buildMockLand } from './mock.js';
 
 const ENDPOINTS = [
   'https://overpass-api.de/api/interpreter',
@@ -29,19 +29,25 @@ const cityQuery = (b) => {
     'way["building"]["building"!~"^(roof|no)$"]["location"!="underground"]', 'relation["building"]["type"="multipolygon"]',
     'way["building:part"]["building:part"!~"^(roof|no)$"]', 'relation["building:part"]["type"="multipolygon"]',
     'way["man_made"~"^(tower|chimney|water_tower|obelisk)$"]', 'node["man_made"~"^(tower|chimney|water_tower|obelisk)$"]',
-    'way["leisure"~"^(park|garden|pitch)$"]', 'relation["leisure"="park"]["type"="multipolygon"]',
-    'way["landuse"~"^(grass|forest|cemetery|meadow|recreation_ground|village_green)$"]',
-    'way["natural"~"^(water|wood)$"]', 'relation["natural"="water"]["type"="multipolygon"]', 'node["natural"="tree"]',
+    'node["highway"~"^(stop|give_way)$"]', 'way["highway"="pedestrian"]["area"="yes"]', 'way["place"="square"]', 'way["amenity"="parking"]', 'relation["landuse"~"^(farmland|forest|meadow|grass)$"]["type"="multipolygon"]',
+    'way["leisure"~"^(park|garden|pitch|golf_course)$"]', 'relation["leisure"="park"]["type"="multipolygon"]',
+    'way["landuse"~"^(grass|forest|farmland|farmyard|cemetery|meadow|recreation_ground|village_green|greenfield|allotments|orchard|vineyard|residential|industrial|commercial|retail|railway)$"]',
+    'way["natural"~"^(water|wood|grassland|heath|scrub)$"]', 'relation["natural"="water"]["type"="multipolygon"]', 'node["natural"="tree"]',
   ];
   return `[out:json][timeout:60];(${parts.map((p) => `${p}(${b});`).join('')});out geom;`;
 };
 
-export async function fetchWays(bb, { mock = false, city = false, onStatus } = {}) {
+// Autobahn: Wiesen, Aecker, Wald, Wasser und Ortschaften rundum
+export const LAND_TILE = 0.05;
+const landQuery = (b) => `[out:json][timeout:60];(way["landuse"~"^(farmland|meadow|grass|forest|residential|industrial|commercial|orchard|vineyard|farmyard)$"](${b});relation["landuse"~"^(farmland|meadow|forest|residential)$"]["type"="multipolygon"](${b});way["natural"~"^(water|wood|grassland|heath|scrub)$"](${b});relation["natural"~"^(water|wood)$"]["type"="multipolygon"](${b}););out geom;`;
+
+export async function fetchWays(bb, { mock = false, city = false, land = false, onStatus } = {}) {
+  if (land && mock) return mock === true ? buildMockLand() : [];
   if (mock && city) return buildMockCity();
   if (mock) return mock.elements ? mock.elements() : buildMockElements(bb);
   const box = [bb.s, bb.w, bb.n, bb.e].map(r4).join();
-  const only = (l) => (city ? l : l.filter((e) => e.type === 'way'));
-  const q = city ? cityQuery(box) : `[out:json][timeout:90];way["highway"~"^(${HW})$"](${box});out body geom;`;
+  const only = (l) => (city || land ? l : l.filter((e) => e.type === 'way'));
+  const q = land ? landQuery(box) : city ? cityQuery(box) : `[out:json][timeout:90];way["highway"~"^(${HW})$"](${box});out body geom;`;
   const qs = '?data=' + encodeURIComponent(q);
 
   let cache = null;

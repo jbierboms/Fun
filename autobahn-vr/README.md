@@ -20,7 +20,7 @@ Dann <http://localhost:8080> öffnen. Für VR muss die Seite über **HTTPS** ode
 
 ## Modi
 - **Freie Fahrt:** Startort wählen (Liste, Suche oder Koordinaten). Die Karte lädt während der Fahrt in 0,1°-Kacheln nach.
-- **Stadt:** Freies Fahren durch echte Städte (Liste oder Suche). Straßen, Gebäudeumrisse, Höhen, Parks und Wasser kommen aus OpenStreetMap, nachgeladen in 0,02°-Kacheln. Häuser stehen nur dort, wo OSM welche verzeichnet; Kirchen, Moscheen, Rathäuser, Türme und Schornsteine haben eigene Formen. Mit Verkehr, geparkten Autos (keine/wenige/viele), Laternen und festen Hauswänden. Keine Ampeln, überall Rechtsverkehr. „Teststadt“ läuft offline.
+- **Stadt:** Freies Fahren durch echte Städte (Liste oder Suche). Straßen, Gebäudeumrisse, Höhen, Parks und Wasser kommen aus OpenStreetMap, nachgeladen in 0,02°-Kacheln. Häuser stehen nur dort, wo OSM welche verzeichnet, in der dort eingetragenen Höhe oder Etagenzahl (ohne Angabe: zwei Etagen); Kirchen, Moscheen, Rathäuser, Türme und Schornsteine haben eigene Formen. Mit Verkehr, geparkten Autos (keine/wenige/viele), Laternen und festen Hauswänden. Keine Ampeln, überall Rechtsverkehr. „Teststadt“ läuft offline.
 - **Zeitrennen:** Feste Strecken mit Checkpoints, Countdown, Zwischenzeiten, Bestzeit und Ghost. Die Daten liegen in `localStorage`.
 
 ## Rennstrecken
@@ -48,6 +48,8 @@ Fahrleistung, Schräglagengrenze, Getriebe und Klang stehen in `src/specs.js`.
 
 **Rückwärts:** Im Stand weiter bremsen, dann rollt das Motorrad langsam zurück (gut 6 km/h).
 
+**Motorrad und Grafik wechseln:** Im VR-Menü „Motorrad und Grafik …“, am Bildschirm der gleichnamige Knopf. Danach geht es an derselben Stelle weiter; ein Rennen beginnt von vorn.
+
 **Navi und Kompass:** Gerät links am Lenker, am Bildschirm zusätzlich unten rechts. Ziel mit `N` / „Navi“ oder im VR-Menü per Tastatur eingeben. Start- und Zielkoordinaten gehen dafür an einen OSRM-Server (routing.openstreetmap.de, ersatzweise router.project-osrm.org); ohne Antwort rechnet das Spiel auf den schon geladenen Straßen. Adressen suchen Nominatim und, falls die Hausnummer fehlt, Photon.
 
 **Schaltung:** Automatik oder von Hand (`src/gearbox.js`) mit Schub je Gang, Begrenzer und Motorbremse. Zurückschalten, das den Motor überdrehen würde, wird verweigert.
@@ -59,6 +61,8 @@ Fahrleistung, Schräglagengrenze, Getriebe und Klang stehen in `src/specs.js`.
 - **Straßen:** Overpass-API (`motorway`, `trunk` und deren `_link`s), Antworten im Browser-Cache. Die Höhen berechnet `src/grade.js` für das ganze Netz auf einmal als Glättungsspline über Way-Grenzen hinweg; Brücken und Tunnel spannen sich zwischen ihren Enden, Kreuzungen bekommen lichte Höhe.
 - **Motorsound:** Synthese im AudioWorklet (`src/engine-dsp.js`): Zündimpulse je Zylinder laufen durch Krümmer- und Endrohr-Laufzeitleitungen, dazu Ansauggeräusch, Schubknallen, Schaltunterbrechung und Tunnelhall.
 - **Kreuzungen:** `RoadNetwork.blend()` ist eine durchgehende Höhenfunktion über alle Straßen, die Bild und Physik gemeinsam nutzen.
+- **Boden:** `src/land.js` malt Wiesen, Äcker, Wald, Wasser und Pflaster aus OSM je Geländekachel in eine kleine Karte. Auf der Autobahn stehen erfundene Häuser nur in Wohngebieten der Karte. Ohne Kartendaten gilt die erfundene Landschaft.
+- **Schilder:** `src/signs.js` (Straßennamen, Tempolimit, Stopp, Vorfahrt, Einbahn), alle in einer gemeinsamen Textur.
 - **Navi:** `src/nav.js` (Karte, Kompass, Route).
 - **Stadt:** `src/city.js` baut Häuser aus OSM-Umrissen in kleinen Schritten während der Fahrt; Fenster entstehen im Shader.
 - **Gelände:** Terrarium-Höhenkacheln (AWS Open Data). Low-Poly-Kacheln, entlang der Straßen eingeschnitten bzw. aufgeschüttet. Dazu prozedurale Felder, Wälder und Windräder.
