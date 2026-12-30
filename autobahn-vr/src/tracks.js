@@ -14,8 +14,6 @@ export const PLACES = [
   { id: 'a9', name: 'Altmühltal (A 9)', lat: 49.0450, lon: 11.3700 },
   { id: 'brenner', name: 'Brennerautobahn (A 13, Tirol)', lat: 47.2117, lon: 11.3989 },
   { id: 'gotthard', name: 'Leventina (A 2, Schweiz)', lat: 46.4790, lon: 8.7950 },
-  { id: 'c-eifel', name: '🏁 Rennstrecke: Eifelring (freies Fahren)', circuit: 'eifel' },
-  { id: 'c-stadion', name: '🏁 Rennstrecke: Stadionkurs (freies Fahren)', circuit: 'stadion' },
   { id: 'mock', name: 'Testgelände (offline, ohne Karte)', lat: MOCK_ORIGIN.lat, lon: MOCK_ORIGIN.lon, mock: true },
 ];
 
@@ -41,9 +39,20 @@ const mockAt = (s) => {
   return mp.toLatLon(x, 10000 - s);
 };
 
+// Modus Rennstrecke (Verlauf in circuits.js)
+export const CIRCUIT_LIST = [
+  { id: 'c-stadion', name: 'Stadionkurs', desc: '3,0 km · flach, lange Geraden, eine Haarnadel', circuit: 'stadion' },
+  { id: 'c-kurven', name: 'Kurvenlabor', desc: '1,9 km · eng und technisch, zum Üben', circuit: 'kurven' },
+  { id: 'c-eifel', name: 'Eifelring', desc: '5,0 km · hügelig und kurvig', circuit: 'eifel' },
+  { id: 'c-alpen', name: 'Alpenring', desc: '4,7 km · bergauf, bergab, Spitzkehren', circuit: 'alpen' },
+  { id: 'c-kueste', name: 'Küstenkurs', desc: '5,4 km · schnelle, weite Bögen', circuit: 'kueste' },
+  { id: 'c-wald', name: 'Waldschleife', desc: '9,9 km · lang, 30 Kurven, viel Auf und Ab', circuit: 'wald' },
+];
+export const LAPS = [[0, 'freies Training'], [1, '1 Runde'], [3, '3 Runden'], [5, '5 Runden'], [10, '10 Runden']];
+// Bestzeiten je Rundenzahl getrennt; 3 Runden ohne Zusatz (so hiessen sie bisher)
+export const lapId = (id, laps) => (laps === 3 ? id : `${id}-${laps}`);
+
 export const TRACKS = [
-  { id: 'c-eifel', name: '🏁 Eifelring', desc: 'Rennstrecke, 5,0 km, hügelig und kurvig – 3 Runden', circuit: 'eifel', laps: 3 },
-  { id: 'c-stadion', name: '🏁 Stadionkurs', desc: 'Rennstrecke, 3,0 km, lange Geraden, Haarnadel – 3 Runden', circuit: 'stadion', laps: 3 },
   { id: 'avus', name: 'AVUS', desc: 'Berlin, A 115 – die alte Rennstrecke, schnurgerade', start: [52.4985, 13.2780], end: [52.4330, 13.1990] },
   { id: 'a8', name: 'Albaufstieg', desc: 'A 8 Aichelberg → Hohenstadt, kurvig bergauf', start: [48.6310, 9.5700], end: [48.5430, 9.6700] },
   { id: 'a9', name: 'Altmühl-Sprint', desc: 'A 9 Allersberg → Greding, lang und schnell', start: [49.2300, 11.2550], end: [49.0480, 11.3700] },

@@ -18,6 +18,26 @@ export const CIRCUITS = {
     segs: [1111, ['R', 101, 118], 235, ['L', 61, 44], 30, ['R', 68, 61], 388, ['R', 33, 142], 456, ['L', 117, 98], 186, ['R', 64, 120], 119, ['R', 105, 61]],
     hills: [[3, 1500, 1300, 0]],
   },
+  alpen: {
+    name: 'Alpenring', free: [0, 10],
+    segs: [577, ['R', 47, 83.34], 209, ['L', 103, 34.47], 175, ['R', 106, 39.82], 152, ['R', 31, 65.7], 167, ['R', 37, 80.99], 40, ['L', 95, 90.66], 81, ['L', 28, 50.64], 217, ['R', 31, 130.65], 151, ['L', 59, 52.67], 294, ['R', 85, 67.92], 138, ['R', 67, 71.3], 200, ['R', 34, 75.46], 303, ['L', 36, 124.48], 197, ['L', 51, 31.5], 218, ['R', 41, 170.34], 179, ['L', 41, 41.1]],
+    hills: [[22, 2200, 2600, 0.4], [6, -800, 1100, 1.2]],
+  },
+  kueste: {
+    name: 'Küstenkurs', free: [0, 8],
+    segs: [895, ['L', 137, 79.76], 118, ['R', 210, 49.57], 226, ['L', 132, 37.69], 153, ['L', 124, 50.16], 311, ['R', 272, 51.1], 235, ['L', 147, 53.31], 117, ['L', 184, 93.15], 376, ['L', 221, 38.58], 376, ['R', 186, 77.7], 117, ['L', 122, 27.32], 199, ['L', 195, 46.25], 314, ['L', 169, 79.14], 130, ['L', 273, 33.01]],
+    hills: [[5, 1900, 1500, 0.9]],
+  },
+  wald: {
+    name: 'Waldschleife', free: [0, 16],
+    segs: [884, ['L', 191, 78.39], 63, ['L', 96, 41.41], 209, ['L', 125, 42.93], 160, ['R', 176, 63.14], 130, ['R', 109, 85], 414, ['L', 156, 83.35], 187, ['R', 96, 80.17], 46, ['R', 73, 84.47], 235, ['R', 81, 44.87], 407, ['L', 93, 93.97], 207, ['R', 66, 41.27], 171, ['R', 89, 45.74], 193, ['L', 144, 73.94], 118, ['R', 64, 122.51], 158, ['R', 71, 32.88], 150, ['R', 152, 76], 176, ['L', 117, 78.34], 197, ['L', 117, 77.83], 330, ['L', 78, 82.87], 55, ['R', 95, 37.3], 242, ['R', 48, 154.14], 304, ['R', 190, 42.58], 186, ['L', 119, 109.52], 352, ['R', 118, 68.47], 310, ['R', 107, 68.92], 57, ['R', 50, 36.2], 357, ['R', 99, 38.89]],
+    hills: [[15, 1700, 2100, 1.7], [6, -760, 900, 0.2]],
+  },
+  kurven: {
+    name: 'Kurvenlabor', free: [0, 6],
+    segs: [412, ['L', 36, 89.42], 41, ['R', 28, 39.85], 51, ['L', 24, 148.31], 88, ['R', 22, 170.2], 118, ['L', 34, 150.71], 91, ['L', 46, 81.15], 68, ['R', 22, 130.17], 84, ['L', 54, 53.68], 133, ['L', 43, 94.1], 146, ['L', 55, 82.85]],
+    hills: [[2, 700, 900, 0]],
+  },
 };
 
 function trace(segs) {
@@ -84,6 +104,13 @@ export function circuitSource(id) {
     els.push({ type: 'way', id: w, nodes, geometry, tags: { highway: 'raceway', oneway: 'yes', lanes: '3', name: def.name } });
   }
   return { id, def, origin: ORIGIN, length, elements: () => els, height: (lat, lon) => { const p = proj.toLocal(lat, lon); return h(p.x, p.z); } };
+}
+
+// Kleine Karte der Strecke fuer die Auswahl
+export function circuitMap(id, size = 64) {
+  const { pts } = circuitPoints(CIRCUITS[id]), X = pts.map((p) => p.x), Z = pts.map((p) => p.z), x0 = Math.min(...X), z0 = Math.min(...Z), w = Math.max(...X) - x0, h = Math.max(...Z) - z0, k = (size - 8) / Math.max(w, h);
+  const P = (p) => [((p.x - x0 - w / 2) * k + size / 2).toFixed(1), ((p.z - z0 - h / 2) * k + size / 2).toFixed(1)], s = P(pts[0]);
+  return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" d="M${pts.filter((_, i) => i % 3 === 0).map((p) => P(p).join(' ')).join('L')}Z"/><circle cx="${s[0]}" cy="${s[1]}" r="3.4" fill="#ff8f5a"/></svg>`;
 }
 
 // Alle Stuetzpunkte einer Runde in Fahrtrichtung (ab Start/Ziel)

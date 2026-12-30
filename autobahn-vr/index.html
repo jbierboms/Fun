@@ -37,9 +37,10 @@
   button { cursor: pointer; }
   .btn { background: #2d2750; color: var(--tx); border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; padding: 8px 12px; font-size: 14px; }
   #results button, #dest-results button { display: block; width: 100%; text-align: left; margin-top: 4px; background: #1d1934; color: var(--tx); border: 1px solid rgba(255,255,255,0.1); border-radius: 6px; padding: 6px 8px; }
-  #tracks { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  #tracks, #circuits { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .track { display: block; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.12); cursor: pointer; }
   .track input { display: none; }
+  .circuit { display: flex; gap: 12px; align-items: center; } .circuit svg { flex: none; }
   .track b { display: block; }
   .track span { display: block; color: var(--mut); font-size: 13px; }
   .track em { display: block; color: var(--acc2); font-size: 12px; font-style: normal; margin-top: 3px; }
@@ -74,11 +75,11 @@
   #help td { padding: 4px 6px; border-bottom: 1px solid rgba(255,255,255,0.06); vertical-align: top; }
   #help td:first-child { color: var(--acc2); white-space: nowrap; }
   .attr { position: absolute; right: 8px; bottom: 6px; font-size: 11px; color: rgba(255,255,255,0.7); text-shadow: 0 1px 3px #000; pointer-events: none !important; }
-  @media (max-width: 600px) { #tracks, .opts { grid-template-columns: 1fr; } }
+  @media (max-width: 600px) { #tracks, #circuits, .opts { grid-template-columns: 1fr; } }
 </style>
 <script>
 // VERSION bei jeder Veroeffentlichung erhoehen: sonst mischt der Browser-Cache bis zu 10 Minuten alte und neue Module.
-const VERSION = '2026-12-28c';
+const VERSION = '2026-12-30a';
 const imports = {"three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"};
 for (const f of 'audio background bike bikemodels circuits city dash dynamics elevation engine-dsp gearbox grade hud input land lanes main merge mock nav osm quality race roads scenery signs sky specs speedfx style terrain tracks traffic util vrmenu worker'.split(' ')) imports[`./src/${f}.js`] = `./src/${f}.js?v=${VERSION}`;
 document.head.append(Object.assign(document.createElement('script'), { type: 'importmap', textContent: JSON.stringify({ imports }) }));
@@ -95,6 +96,7 @@ document.head.append(Object.assign(document.createElement('script'), { type: 'im
       <button class="tab" data-mode="free">Freie Fahrt</button>
       <button class="tab" data-mode="city">Stadt</button>
       <button class="tab" data-mode="race">Zeitrennen</button>
+      <button class="tab" data-mode="circuit">Rennstrecke</button>
     </div>
     <div id="panel-free">
       <label class="row" style="display:block">Startort<br><select id="place"></select></label>
@@ -108,6 +110,10 @@ document.head.append(Object.assign(document.createElement('script'), { type: 'im
     </div>
     <div id="panel-race" hidden>
       <div id="tracks"></div>
+    </div>
+    <div id="panel-circuit" hidden>
+      <label class="row">Fahrt <select id="laps"></select></label>
+      <div id="circuits"></div>
     </div>
     <fieldset>
       <legend>Motorrad</legend>
@@ -129,7 +135,8 @@ document.head.append(Object.assign(document.createElement('script'), { type: 'im
         <label class="row">Schaltung <select id="gearbox"><option value="auto">Automatik</option><option value="manuell">von Hand</option></select></label>
         <label class="row">Motorbremse <select id="enginebrake"><option value="0">aus</option><option value="0.6">schwach</option><option value="1">normal</option><option value="1.5">stark</option></select></label>
         <label class="row">Kamera <select id="cam"><option value="horizont">Horizont gerade</option><option value="leicht">neigt sich leicht</option><option value="starr">starr mit Motorrad</option></select></label>
-        <label class="row">VR-Lenkung <input type="range" id="sens" min="0.4" max="1.6" step="0.05" style="flex:1"> <span id="sensv"></span></label>
+        <label class="row">VR-Lenkung <select id="vrsteer"><option value="koerper">Körper in die Kurve neigen</option><option value="lenker">Lenker greifen (Gegenlenken)</option></select></label>
+        <label class="row">Lenk-Empfindlichkeit <input type="range" id="sens" min="0.4" max="1.6" step="0.05" style="flex:1"> <span id="sensv"></span></label>
       </div>
     </fieldset>
     <div class="go"><button id="start">Ohne VR fahren</button><button id="startvr" hidden>In VR fahren</button></div>
@@ -186,7 +193,8 @@ document.head.append(Object.assign(document.createElement('script'), { type: 'im
         <tr><td>N</td><td>Navi: Ziel eingeben</td></tr>
         <tr><td>Esc · P · M</td><td>Menü (Pfeile + Enter) · Pause · Ton aus</td></tr>
         <tr><td>Controller</td><td>Linker Stick lenken · RT (oder A) Gas · LT (oder B) Bremse, im Stand rückwärts · rechter Stick umschauen · RB/LB schalten · Y Kamera · X zurück auf die Straße · <b>Start = Menü</b> (Stick + A, B = zurück)</td></tr>
-        <tr><td>VR – Lenker</td><td>Beide Griff-Tasten halten = Lenker greifen (Haltung beim Greifen = geradeaus). <b>Langsam (unter ca. 25 km/h) wie Fahrrad:</b> Lenker nach rechts drehen → Rechtskurve. <b>Schneller mit Gegenlenken:</b> rechten Griff nach vorne drücken → Bike kippt nach rechts → Rechtskurve, Druck halten hält die Schräglage, Lenker gerade richtet auf. Rechte Hand tiefer nehmen hilft mit. Rechte Hand nach hinten drehen = Gas (oder rechter Trigger), linker Trigger = Bremse.</td></tr>
+        <tr><td>VR – Körper</td><td>Oberkörper nach rechts neigen → Rechtskurve, nach links → Linkskurve. Je weiter, desto mehr Schräglage; aufrichten = geradeaus. Rechter Trigger Gas, linker Bremse (oder beide Griff-Tasten halten und rechts am Gasgriff drehen). Aufrecht hinsetzen und mit A/X zentrieren, dann stimmt die Mitte. Kopf drehen lenkt nicht.</td></tr>
+        <tr><td>VR – Lenker</td><td>(Menü: VR-Lenkung „Lenker greifen“) Beide Griff-Tasten halten = Lenker greifen (Haltung beim Greifen = geradeaus). <b>Langsam (unter ca. 25 km/h) wie Fahrrad:</b> Lenker nach rechts drehen → Rechtskurve. <b>Schneller mit Gegenlenken:</b> rechten Griff nach vorne drücken → Bike kippt nach rechts → Rechtskurve, Druck halten hält die Schräglage, Lenker gerade richtet auf. Rechte Hand tiefer nehmen hilft mit. Rechte Hand nach hinten drehen = Gas (oder rechter Trigger), linker Trigger = Bremse.</td></tr>
         <tr><td>VR – Stick</td><td>Linker Stick lenken · rechter Trigger Gas · linker Trigger Bremse</td></tr>
         <tr><td>VR – Tasten</td><td><b>Y oder Stick drücken = Menü</b> (Motorrad, Grafik, Ort, Adresse, Navi-Ziel, Kamera, Schaltung …) · B = zurück / Neustart · A/X = Ansicht zentrieren, bei Handschaltung A = hoch, X = runter (am Lenker auch Stick hoch/runter)</td></tr>
       </table>

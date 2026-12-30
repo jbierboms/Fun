@@ -295,6 +295,40 @@ export class Race {
   }
 }
 
+// Freies Training auf der Rennstrecke: Runden stoppen, ohne Countdown und Ziel
+const LAP = (id) => 'avr-lap-' + id;
+export const bestLap = (id) => { try { return +localStorage.getItem(LAP(id)) || null; } catch { return null; } };
+export class LapTimer {
+  constructor(id, pts, { hud, audio, bike }) {
+    Object.assign(this, { id, pts, hud, audio, bike, time: 0, lap: 0, best: bestLap(id) });
+    this.idx = this._find(0, pts.length); this.stage = -1; // -1 = noch nicht ueber die Linie gefahren
+  }
+  _find(a, len) {
+    const n = this.pts.length, { x, z } = this.bike.pos; let b = 0, bd = Infinity;
+    for (let k = 0; k < len; k++) { const i = (a + k + n) % n, d = (this.pts[i].x - x) ** 2 + (this.pts[i].z - z) ** 2; if (d < bd) { bd = d; b = i; } }
+    this.d2 = bd;
+    return b;
+  }
+  update(dt) {
+    this.time += dt;
+    const n = this.pts.length, was = this.idx;
+    this.idx = this._find(was - 15, 45);
+    if (this.d2 > 60 ** 2) this.idx = this._find(0, n); // zurueckgesetzt oder quer durchs Gelaende
+    const f = this.idx / n, q = Math.floor(f * 4);
+    if (this.stage >= 0 && this.stage < 3 && q === this.stage + 1) this.stage = q; // alle Viertel der Reihe nach, sonst zaehlt die Runde nicht
+    if (was / n > 0.9 && f < 0.1) {
+      if (this.stage === 3) {
+        const t = this.time, rec = !this.best || t < this.best;
+        if (rec) { this.best = t; try { localStorage.setItem(LAP(this.id), t.toFixed(3)); } catch { /* voll */ } }
+        this.hud.message(`Runde ${this.lap}: ${formatTime(t)}`, rec ? '★ schnellste Runde' : `Bestzeit ${formatTime(this.best)}`, 4, rec ? '#ffd040' : '#ffffff');
+        this.audio.burst('checkpoint');
+      }
+      this.lap++; this.stage = 0; this.time = 0;
+    }
+  }
+  status() { return { raceTime: this.stage < 0 ? 0 : this.time, cp: this.lap ? `Runde ${this.lap}` : 'Training' }; }
+}
+
 export function bestTime(id) {
   try { return JSON.parse(localStorage.getItem(KEY(id)) || 'null')?.time ?? null; } catch { return null; }
 }

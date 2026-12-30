@@ -201,7 +201,7 @@ export class Instruments {
     const deg = lean * 57.3, a = (d) => -Math.PI / 2 + (d * Math.PI) / 180;
     ctx.lineCap = 'round'; ctx.lineWidth = size * 0.28; ctx.strokeStyle = '#27313d';
     ctx.beginPath(); ctx.arc(cx, cy, r, a(-60), a(60)); ctx.stroke();
-    const col = Math.abs(deg) > 48 ? '#ff5548' : Math.abs(deg) > 35 ? '#ffc23a' : '#36d0ff';
+    const col = Math.abs(deg) > 56 ? '#ff5548' : Math.abs(deg) > 42 ? '#ffc23a' : '#36d0ff';
     if (Math.abs(deg) > 1) { ctx.strokeStyle = col; ctx.beginPath(); ctx.arc(cx, cy, r, a(Math.min(0, deg)), a(Math.max(0, deg))); ctx.stroke(); }
     ctx.save(); ctx.translate(cx, cy); ctx.rotate(lean); ctx.fillStyle = '#e8eef5'; // Bike-Silhouette von hinten
     roundRect(ctx, -size * 0.16, -size * 0.1, size * 0.32, size * 0.75, size * 0.14); ctx.fill();

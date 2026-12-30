@@ -118,7 +118,7 @@ export class Bike {
     let yawLow = 0;
     // Ganz langsam begrenzt der Lenkeinschlag die Kurve, die Schraeglage folgt daraus
     const vs = Math.abs(v), low = leanFor((vs * vs * Math.tan(Math.abs(steer) * 0.55)) / WB, tyre);
-    let targetLean = Math.sign(steer) * Math.min(Math.abs(steer) * maxLean * 0.9, low);
+    let targetLean = Math.sign(steer) * Math.min(Math.abs(steer) * maxLean, low);
     if (inp.handlebar) {
       this.cs = nextSteerMode(this.cs, v, inp.bar, dt);
       const b = barSteer(inp.bar, inp.barRoll, v, this.cs, maxLean, tyre);
@@ -127,6 +127,10 @@ export class Bike {
       this.leanCmd += clamp(b.lean - this.leanCmd, -roll, roll);
       targetLean = this.leanCmd; yawLow = b.yaw;
     } else {
+      if (inp.body) { // Koerper: das Bike folgt je nach Tempo etwas traeger, wie am Lenker
+        const roll = lerp(2.4, 1.1, clamp(v / 65, 0, 1)) * dt;
+        targetLean = this.bodyCmd = (this.bodyCmd ?? this.ls.lean) + clamp(targetLean - (this.bodyCmd ?? this.ls.lean), -roll, roll);
+      } else this.bodyCmd = null;
       yawLow = v < 1 ? (v * Math.tan(steer * 0.55)) / WB : lateral(targetLean, tyre) / v;
       this.cs = v > 7 ? 1 : 0; this.leanCmd = this.ls.lean;
     }
@@ -134,7 +138,7 @@ export class Bike {
     const u = riderControl(this.ls, targetLean);
     let yawPhys = 0;
     if (!this.air) {
-      const hit = stepLean(this.ls, v, u, dt, this.spec.lean);
+      const hit = stepLean(this.ls, v, u, dt, this.spec.lean + 0.02);
       // Kurve aus Schraeglage, Tempo und Reifen: R = v^2 / a
       this.aLat = clamp(lateral(this.ls.lean, tyre), -grip, grip);
       yawPhys = this.aLat / Math.max(v, 2);

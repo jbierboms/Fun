@@ -12,7 +12,7 @@
 export const G = 9.81;
 export const WB = 1.42; // Radstand
 export const H = 0.62; // Schwerpunkthoehe
-export const MAX_LEAN = 0.95; // ~54 Grad
+export const MAX_LEAN = 1.12; // ~64 Grad
 const DAMP = 2.6; // Rolldaempfung
 const SELF = 0.18; // Ueberschuss der Selbstlenkung -> richtet sich ohne Eingabe langsam auf
 const RIDER = 5.5; // max. Querbeschleunigung durch Lenkimpuls (m/s^2)
@@ -81,7 +81,7 @@ export function barSteer(bar, roll, v, cs, maxLean, tyre) {
   const yaw = Math.max(-lim, Math.min(lim, (v * Math.tan(Math.max(-0.65, Math.min(0.65, bar)) * k)) / WB));
   const leanLow = leanFor(yaw * v, tyre);
   // Gegenlenken: Druck bestimmt die Schraeglage; Gewicht nach innen (Hand tiefer) hilft mit
-  const leanHigh = Math.max(-0.95, Math.min(0.95, -soft(bar / 0.42) + 0.3 * soft(roll / 0.6))) * maxLean;
+  const leanHigh = Math.max(-1, Math.min(1, -soft(bar / 0.42) + 0.3 * soft(roll / 0.6))) * maxLean;
   return { yaw, lean: leanLow + (leanHigh - leanLow) * cs };
 }
 

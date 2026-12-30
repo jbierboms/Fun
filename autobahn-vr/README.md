@@ -26,7 +26,7 @@ Dann <http://localhost:8080> öffnen. Für VR muss die Seite über **HTTPS** ode
 - **Zeitrennen:** Feste Strecken mit Checkpoints, Countdown, Zwischenzeiten, Bestzeit und Ghost. Die Daten liegen in `localStorage`.
 
 ## Rennstrecken
-Zwei eingebaute, fiktive Rundkurse (`src/circuits.js`, funktionieren ohne Kartendaten): **Eifelring** (5,0 km, hügelig) und **Stadionkurs** (3,0 km, schnell mit Haarnadel). Im Zeitrennen über 3 Runden mit Rundenzeiten und Ghost, oder über „Freie Fahrt“ zum Üben.
+Eigener Modus mit sechs eingebauten, fiktiven Rundkursen (`src/circuits.js`, funktionieren ohne Kartendaten): **Stadionkurs** (3,0 km), **Kurvenlabor** (1,9 km, eng), **Eifelring** (5,0 km, hügelig), **Alpenring** (4,7 km, Spitzkehren am Berg), **Küstenkurs** (5,4 km, schnell) und **Waldschleife** (9,9 km). Als freies Training mit Rundenstoppuhr oder als Rennen über 1, 3, 5 oder 10 Runden mit Bestzeit und Ghost. Bestzeiten zählen je Rundenzahl getrennt.
 
 ## Motorräder
 | Modell | Motor | Instrumente |
@@ -43,7 +43,8 @@ Fahrleistung, Schräglagengrenze, Getriebe und Klang stehen in `src/specs.js`.
 |---|---|
 | Desktop | W/↑ Gas, S/↓ Bremse, A/D Lenken, C Kamera, R zurück auf die Straße, E/Q hoch-/runterschalten, P Pause, M Ton |
 | Controller (ohne VR) | Linker Stick lenken, RT oder A Gas, LT oder B Bremse (im Stand rückwärts), rechter Stick umsehen, RB/LB schalten, Y Kamera, X zurück auf die Straße, Start Menü. Auch die Startseite lässt sich damit bedienen |
-| VR-Lenker | Beide Griff-Tasten halten. Unter ca. 25 km/h wie Fahrrad: Lenker nach rechts drehen → Rechtskurve. Schneller mit Gegenlenken: rechten Griff nach vorne drücken → Schräglage rechts → Rechtskurve, Druck halten hält die Schräglage. Gewechselt wird bei geradem Lenker. Rechte Hand nach hinten drehen = Gas (oder rechter Trigger), linker Trigger = Bremse |
+| VR-Körper (Standard) | Oberkörper zur Seite neigen = Schräglage in diese Richtung, ca. 26 cm = volle Schräglage (Empfindlichkeit einstellbar). Rechter Trigger Gas, linker Bremse. Kopf drehen lenkt nicht. Mitte: Ansicht zentrieren, im Stand zusätzlich automatisch |
+| VR-Lenker (im Menü wählbar) | Beide Griff-Tasten halten. Unter ca. 25 km/h wie Fahrrad: Lenker nach rechts drehen → Rechtskurve. Schneller mit Gegenlenken: rechten Griff nach vorne drücken → Schräglage rechts → Rechtskurve, Druck halten hält die Schräglage. Gewechselt wird bei geradem Lenker. Rechte Hand nach hinten drehen = Gas (oder rechter Trigger), linker Trigger = Bremse |
 | VR-Stick | Linker Stick lenken, rechter Trigger Gas, linker Trigger Bremse |
 | VR-Menü | Y oder einen Stick drücken: Ort, Strecke, Motorrad, Kamera, Schaltung usw. wechseln, ohne VR zu verlassen. Bedienung mit Zeigen + Trigger oder Stick + A |
 | VR-Tasten | B zurück/Neustart, A/X Ansicht zentrieren. Bei Handschaltung: A hoch, X runter, am Lenker auch Stick hoch/runter |
@@ -72,7 +73,7 @@ Fahrleistung, Schräglagengrenze, Getriebe und Klang stehen in `src/specs.js`.
 - **Navi:** `src/nav.js` (Karte, Kompass, Route).
 - **Stadt:** `src/city.js` baut Häuser aus OSM-Umrissen in kleinen Schritten während der Fahrt; Fenster entstehen im Shader.
 - **Gelände:** Terrarium-Höhenkacheln (AWS Open Data). Low-Poly-Kacheln, entlang der Straßen eingeschnitten bzw. aufgeschüttet. Dazu prozedurale Felder, Wälder und Windräder.
-- **Physik:** Einspurmodell (`src/dynamics.js`): Schräglage als inverses Pendel, Querbeschleunigung aus Lenkwinkel und Tempo, Selbstlenkung des Vorderrads (richtet sich auf), Countersteering, max. ~54° Schräglage, Leitplanken mit Lücken an Auffahrten, Offroad-Bremse. Der Kurvenradius folgt aus Schräglage, Tempo und Reifen: R = v²/(g·tan φ), wobei φ um den seitlich wandernden Aufstandspunkt des runden Reifens korrigiert ist. Bremsen und Beschleunigen verbrauchen Haftung, das Motorrad richtet sich dann auf. Reifenbreite und Haftung stehen je Motorrad in `src/specs.js`.
+- **Physik:** Einspurmodell (`src/dynamics.js`): Schräglage als inverses Pendel, Querbeschleunigung aus Lenkwinkel und Tempo, Selbstlenkung des Vorderrads (richtet sich auf), Countersteering, max. Schräglage je Motorrad 64° (Superbike), 60° (Streetfighter), 52° (Café Racer), 43° (Cruiser), Leitplanken mit Lücken an Auffahrten, Offroad-Bremse. Der Kurvenradius folgt aus Schräglage, Tempo und Reifen: R = v²/(g·tan φ), wobei φ um den seitlich wandernden Aufstandspunkt des runden Reifens korrigiert ist. Bremsen und Beschleunigen verbrauchen Haftung, das Motorrad richtet sich dann auf. Reifenbreite und Haftung stehen je Motorrad in `src/specs.js`.
 - **Look:** `src/style.js` berechnet den Dunst für Himmel, Berge und Nebel mit derselben Funktion (glüht zur Sonne hin). Echte Schatten im Bereich um den Fahrer, eingebackene Verdeckung in den Modellen, Felder mit Saatreihen im Shader. Kein Post-Processing. Tageszeit-Farben in `src/sky.js`. Die Option **Grafik** regelt Schatten und Detailgrad.
 - **Tempogefühl:** Asphaltstruktur mit Quernähten, Staubfäden im Fahrtwind (`src/speedfx.js`), Windstöße beim Überholen, leichtes Vibrieren in den Controllern.
 - **Komfort:** horizontstabile Kamera (Standard), optionale Tunnel-Vignette bei Drehungen, Recenter.

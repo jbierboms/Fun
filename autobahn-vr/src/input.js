@@ -9,7 +9,7 @@ export class Input {
     this.renderer = renderer;
     this.keys = new Set();
     this.edges = new Set();
-    this.out = { throttle: 0, brake: 0, steer: 0, handlebar: false, bar: 0, barRoll: 0, source: 'keyboard' };
+    this.out = { throttle: 0, brake: 0, steer: 0, handlebar: false, body: false, bar: 0, barRoll: 0, source: 'keyboard' };
     this.kbSteer = 0;
     this.hands = { left: null, right: null };
     this.prevButtons = {};
@@ -18,6 +18,8 @@ export class Input {
     this.barRef = null;
     this.barAngle = 0;
     this.sensitivity = 1;
+    this.body = true; // VR: mit dem Koerper lenken statt am Lenker
+    this.head = null; this.bodyRef = null; this.bodyLean = 0; // Kopf quer zum Motorrad (m), setzt main.js
     this.manual = false; // Handschaltung: A/X bzw. Stick schalten
     this.menuPrev = {};
     this.lookX = this.lookY = 0; // rechter Stick
@@ -59,7 +61,7 @@ export class Input {
   attach(parent) {
     this.xrParent = parent;
     parent.add(...this.grips, ...this.ctrls);
-    this.barRef = null;
+    this.barRef = this.bodyRef = null;
   }
 
   // Flanken fuer das Menue: Stick (mit Wiederholung), Trigger je Hand, A/X
@@ -139,7 +141,7 @@ export class Input {
     }
   }
 
-  update(dt) {
+  update(dt, speed = 0) {
     const o = this.out;
     const k = this.keys;
     const xr = this.renderer.xr.isPresenting;
@@ -183,13 +185,14 @@ export class Input {
     }
 
     // --- VR ---
-    o.handlebar = false;
+    o.handlebar = o.body = false;
+    let held = false;
     if (xr) {
       const L = this.hands.left, R = this.hands.right;
       const gripL = this._btn('left', 1), gripR = this._btn('right', 1);
       const trigL = this._btn('left', 0), trigR = this._btn('right', 0);
       if (L && R && gripL > 0.5 && gripR > 0.5) {
-        o.handlebar = true;
+        held = true; o.handlebar = !this.body;
         source = 'lenker';
         // Lenkerstange zwischen den Haenden (im Raum des Rigs)
         const d = new THREE.Vector3().subVectors(R.position, L.position).applyQuaternion(this.xrParent.quaternion);
@@ -231,15 +234,23 @@ export class Input {
           brake = Math.max(trigL, ry > 0.2 ? DZ(ry, 0.2) : 0);
         }
       }
+      if (this.body && this.head != null) {
+        // Sitzmitte: beim Zentrieren gemerkt, im Stand langsam nachgefuehrt
+        if (this.bodyRef == null) { this.bodyRef = this.head; this.bodyLean = 0; }
+        if (Math.abs(speed) < 0.3 && throttle < 0.05) this.bodyRef = damp(this.bodyRef, this.head, 0.8, dt);
+        this.bodyLean = damp(this.bodyLean, bodySteer(this.head - this.bodyRef, this.sensitivity), 12, dt);
+        const [lx] = this._axes('left');
+        if (Math.abs(lx) < 0.25 || held) { steer = this.bodyLean; o.body = true; } // Stick geht weiterhin vor
+      }
       const rA = this._edge('rA', this._btn('right', 4) > 0.5), lX = this._edge('lX', this._btn('left', 4) > 0.5);
       if (this.manual) {
         if (rA) ev.shift = 1;
         if (lX) ev.shift = -1;
         // Am Lenker geht auch der Stick: hoch / runter
-        const sy = o.handlebar ? [this._axes('left')[1], this._axes('right')[1]].reduce((a, b) => (Math.abs(b) > Math.abs(a) ? b : a)) : 0;
+        const sy = held ? [this._axes('left')[1], this._axes('right')[1]].reduce((a, b) => (Math.abs(b) > Math.abs(a) ? b : a)) : 0;
         if (this._edge('sUp', sy < -0.6)) ev.shift = 1;
         if (this._edge('sDn', sy > 0.6)) ev.shift = -1;
-      } else if ((rA && !o.handlebar) || lX) ev.recenter = true;
+      } else if ((rA && !held) || lX) ev.recenter = true;
       if (this._edge('rB', this._btn('right', 5) > 0.5)) ev.respawn = true;
       // Menue: Y, Stick-Klick oder eine zusaetzliche Taste (Controller belegen das unterschiedlich)
       const extra = (h) => { const b = this.hands[h]?.userData.source?.gamepad?.buttons; if (!b) return false; for (let i = 6; i < b.length; i++) if (b[i].pressed) return true; return false; };
@@ -253,6 +264,12 @@ export class Input {
     o.ev = ev;
     return o;
   }
+}
+
+// Oberkoerper zur Seite (m, rechts +) -> Lenkung -1..1. Kleine Bewegungen zaehlen nicht, 26 cm sind volle Schraeglage.
+export function bodySteer(x, sens = 1) {
+  const u = clamp((Math.abs(x) - 0.02) / (0.24 / sens), 0, 1);
+  return Math.sign(x) * u ** 1.4;
 }
 
 function makeGlove() {
